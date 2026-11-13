@@ -14,9 +14,6 @@ import javafx.stage.Stage;
 
 import org.example.models.User;
 import org.example.services.BackendAuthClient;
-import org.example.services.RegistrationService;
-
-import java.sql.SQLException;
 
 public class Main extends Application {
 
@@ -31,7 +28,6 @@ public class Main extends Application {
     private User currentUser;
     private final BackendAuthClient backendAuthClient = new BackendAuthClient();
     private String sessionToken;
-    private final RegistrationService registrationService = new RegistrationService();
 
     @Override
     public void start(Stage stage) {
@@ -208,27 +204,40 @@ public class Main extends Application {
         Button createButton = primaryButton("Create account   →");
         createButton.setOnAction(e -> {
             feedback.setText("");
+
+            String username = usernameField.getText().trim();
+            String email = emailField.getText().trim();
             String password = passwordField.getText();
+
+            if (username.isBlank() || email.isBlank() || password.isBlank()) {
+                feedback.setText("Please complete all fields.");
+                return;
+            }
 
             if (!password.equals(confirmField.getText())) {
                 feedback.setText("Your passwords do not match.");
                 return;
             }
 
-            try {
-                registrationService.registerUser(
-                        usernameField.getText(), emailField.getText(), password);
+            if (password.length() < 8) {
+                feedback.setText("Your password must be at least 8 characters.");
+                return;
+            }
+
+            createButton.setDisable(true);
+            createButton.setText("Creating account...");
+
+            BackendAuthClient.RegistrationResult result =
+                    backendAuthClient.register(username, email, password);
+
+            createButton.setDisable(false);
+            createButton.setText("Create account   →");
+
+            if (result.successful()) {
                 showLoginScreen("Your account was created. You can now sign in.");
-            } catch (IllegalArgumentException ex) {
-                feedback.setText(ex.getMessage());
-            } catch (SQLException ex) {
-                String error = ex.getMessage() == null ? "" : ex.getMessage().toLowerCase();
-                if (error.contains("duplicate") || error.contains("unique")) {
-                    feedback.setText("That username or email is already registered.");
-                } else {
-                    feedback.setText("Could not create your account. Check your database connection.");
-                    ex.printStackTrace();
-                }
+            } else {
+                feedback.setStyle("-fx-text-fill: #ff8585; -fx-font-size: 12px;");
+                feedback.setText(result.message());
             }
         });
 

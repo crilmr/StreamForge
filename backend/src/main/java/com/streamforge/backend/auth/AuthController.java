@@ -3,6 +3,9 @@ package com.streamforge.backend.auth;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -13,14 +16,55 @@ public class AuthController {
 
     private final BackendAuthService authService;
     private final AuthSessionService sessionService;
+    private final AuthRegistrationService registrationService;
 
     public AuthController(
             BackendAuthService authService,
-            AuthSessionService sessionService
+            AuthSessionService sessionService,
+            AuthRegistrationService registrationService
     ) {
         this.authService = authService;
         this.sessionService = sessionService;
+        this.registrationService = registrationService;
     }
+
+    // ------------------------- REGISTRATION -------------------------
+
+    @PostMapping("/register")
+    public ResponseEntity<?> register(
+            @Valid @RequestBody RegistrationRequest request
+    ) {
+        try {
+            var user = registrationService.register(
+                    request.username(),
+                    request.email(),
+                    request.password()
+            );
+
+            return ResponseEntity
+                    .status(HttpStatus.CREATED)
+                    .body(new RegistrationResponse(
+                            user.id(),
+                            user.username(),
+                            user.email(),
+                            "Account created successfully."
+                    ));
+
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity
+                    .badRequest()
+                    .body(new ErrorResponse(ex.getMessage()));
+
+        } catch (DataIntegrityViolationException ex) {
+            return ResponseEntity
+                    .status(HttpStatus.CONFLICT)
+                    .body(new ErrorResponse(
+                            "That username or email is already registered."
+                    ));
+        }
+    }
+
+    // ----------------------------- LOGIN -----------------------------
 
     @PostMapping("/login")
     public ResponseEntity<?> login(
@@ -53,6 +97,8 @@ public class AuthController {
         );
     }
 
+    // ----------------------- SESSION VERIFICATION --------------------
+
     @GetMapping("/session")
     public ResponseEntity<?> verifySession(
             @RequestHeader(
@@ -81,6 +127,8 @@ public class AuthController {
         );
     }
 
+    // ----------------------------- LOGOUT ----------------------------
+
     @PostMapping("/logout")
     public ResponseEntity<?> logout(
             @RequestHeader(
@@ -103,6 +151,8 @@ public class AuthController {
         );
     }
 
+    // ------------------------- HELPER METHODS ------------------------
+
     private String extractToken(String authorization) {
         if (authorization == null ||
                 !authorization.startsWith("Bearer ")) {
@@ -112,9 +162,35 @@ public class AuthController {
         return authorization.substring(7).trim();
     }
 
+    // ------------------------- REQUEST RECORDS -----------------------
+
+    public record RegistrationRequest(
+            @NotBlank
+            @Size(max = 50)
+            String username,
+
+            @NotBlank
+            @Email
+            @Size(max = 255)
+            String email,
+
+            @NotBlank
+            @Size(min = 8)
+            String password
+    ) {}
+
     public record LoginRequest(
             @NotBlank @Email String email,
             @NotBlank String password
+    ) {}
+
+    // ------------------------- RESPONSE RECORDS ----------------------
+
+    public record RegistrationResponse(
+            long userId,
+            String username,
+            String email,
+            String message
     ) {}
 
     public record LoginResponse(

@@ -24,8 +24,9 @@ public class BackendAuthClient {
         this.objectMapper = new ObjectMapper();
     }
 
-    public LoginResult login(String email, String password) {
+    // ----------------------------- LOGIN -----------------------------
 
+    public LoginResult login(String email, String password) {
         try {
             String requestBody = objectMapper.writeValueAsString(
                     new LoginRequest(email, password)
@@ -70,8 +71,60 @@ public class BackendAuthClient {
         }
     }
 
-    public boolean verifySession(String sessionToken) {
+    // -------------------------- REGISTRATION -------------------------
 
+    public RegistrationResult register(
+            String username,
+            String email,
+            String password
+    ) {
+        try {
+            String requestBody = objectMapper.writeValueAsString(
+                    new RegistrationRequest(username, email, password)
+            );
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/api/auth/register"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(
+                    request,
+                    HttpResponse.BodyHandlers.ofString()
+            );
+
+            JsonNode json = objectMapper.readTree(response.body());
+
+            if (response.statusCode() == 201) {
+                return new RegistrationResult(
+                        true,
+                        json.path("userId").asLong(),
+                        json.path("username").asText(),
+                        json.path("email").asText(),
+                        json.path("message").asText(
+                                "Account created successfully."
+                        )
+                );
+            }
+
+            String message = json.path("message")
+                    .asText("Unable to create your account.");
+
+            return RegistrationResult.failure(message);
+
+        } catch (Exception exception) {
+            return RegistrationResult.failure(
+                    "Could not connect to StreamForge backend. "
+                            + "Make sure the backend is running."
+            );
+        }
+    }
+
+    // ---------------------- SESSION VERIFICATION ---------------------
+
+    public boolean verifySession(String sessionToken) {
         if (sessionToken == null || sessionToken.isBlank()) {
             return false;
         }
@@ -96,8 +149,9 @@ public class BackendAuthClient {
         }
     }
 
-    public boolean logout(String sessionToken) {
+    // ----------------------------- LOGOUT ----------------------------
 
+    public boolean logout(String sessionToken) {
         if (sessionToken == null || sessionToken.isBlank()) {
             return false;
         }
@@ -122,7 +176,20 @@ public class BackendAuthClient {
         }
     }
 
-    private record LoginRequest(String email, String password) {}
+    // -------------------------- REQUEST RECORDS ----------------------
+
+    private record LoginRequest(
+            String email,
+            String password
+    ) {}
+
+    private record RegistrationRequest(
+            String username,
+            String email,
+            String password
+    ) {}
+
+    // ------------------------- RESULT RECORDS ------------------------
 
     public record LoginResult(
             boolean successful,
@@ -139,5 +206,18 @@ public class BackendAuthClient {
             );
         }
     }
-}
 
+    public record RegistrationResult(
+            boolean successful,
+            long userId,
+            String username,
+            String email,
+            String message
+    ) {
+        public static RegistrationResult failure(String message) {
+            return new RegistrationResult(
+                    false, 0, null, null, message
+            );
+        }
+    }
+}

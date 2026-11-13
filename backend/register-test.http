@@ -1,0 +1,9 @@
+### Register a new StreamForge account
+POST http://localhost:8080/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "TestStreamer01",
+  "email": "teststreamer01@example.com",
+  "password": "StreamForgeTest123!"
+}
