@@ -1,3 +1,4 @@
+
 package org.example.services;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -17,18 +18,18 @@ public class BackendAuthClient {
     private final ObjectMapper objectMapper;
 
     public BackendAuthClient() {
-        this.httpClient = HttpClient.newBuilder()
+        httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
 
-        this.objectMapper = new ObjectMapper();
+        objectMapper = new ObjectMapper();
     }
 
-    // ----------------------------- LOGIN -----------------------------
+    // ------------------------- LOGIN -------------------------
 
     public LoginResult login(String email, String password) {
         try {
-            String requestBody = objectMapper.writeValueAsString(
+            String body = objectMapper.writeValueAsString(
                     new LoginRequest(email, password)
             );
 
@@ -36,7 +37,7 @@ public class BackendAuthClient {
                     .uri(URI.create(BASE_URL + "/api/auth/login"))
                     .timeout(Duration.ofSeconds(15))
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
                     .build();
 
             HttpResponse<String> response = httpClient.send(
@@ -58,12 +59,11 @@ public class BackendAuthClient {
                 );
             }
 
-            String message = json.path("message")
-                    .asText("Unable to log in.");
+            return LoginResult.failure(
+                    json.path("message").asText("Unable to log in.")
+            );
 
-            return LoginResult.failure(message);
-
-        } catch (Exception exception) {
+        } catch (Exception e) {
             return LoginResult.failure(
                     "Could not connect to StreamForge backend. "
                             + "Make sure the backend is running."
@@ -71,7 +71,7 @@ public class BackendAuthClient {
         }
     }
 
-    // -------------------------- REGISTRATION -------------------------
+    // ------------------------- REGISTRATION -------------------------
 
     public RegistrationResult register(
             String username,
@@ -79,7 +79,7 @@ public class BackendAuthClient {
             String password
     ) {
         try {
-            String requestBody = objectMapper.writeValueAsString(
+            String body = objectMapper.writeValueAsString(
                     new RegistrationRequest(username, email, password)
             );
 
@@ -87,7 +87,7 @@ public class BackendAuthClient {
                     .uri(URI.create(BASE_URL + "/api/auth/register"))
                     .timeout(Duration.ofSeconds(15))
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
                     .build();
 
             HttpResponse<String> response = httpClient.send(
@@ -109,12 +109,13 @@ public class BackendAuthClient {
                 );
             }
 
-            String message = json.path("message")
-                    .asText("Unable to create your account.");
+            return RegistrationResult.failure(
+                    json.path("message").asText(
+                            "Unable to create your account."
+                    )
+            );
 
-            return RegistrationResult.failure(message);
-
-        } catch (Exception exception) {
+        } catch (Exception e) {
             return RegistrationResult.failure(
                     "Could not connect to StreamForge backend. "
                             + "Make sure the backend is running."
@@ -122,7 +123,7 @@ public class BackendAuthClient {
         }
     }
 
-    // ---------------------- SESSION VERIFICATION ---------------------
+    // ------------------------- SESSION VERIFICATION -------------------------
 
     public boolean verifySession(String sessionToken) {
         if (sessionToken == null || sessionToken.isBlank()) {
@@ -144,12 +145,12 @@ public class BackendAuthClient {
 
             return response.statusCode() == 200;
 
-        } catch (Exception exception) {
+        } catch (Exception e) {
             return false;
         }
     }
 
-    // ----------------------------- LOGOUT ----------------------------
+    // ------------------------- LOGOUT -------------------------
 
     public boolean logout(String sessionToken) {
         if (sessionToken == null || sessionToken.isBlank()) {
@@ -171,12 +172,163 @@ public class BackendAuthClient {
 
             return response.statusCode() == 200;
 
-        } catch (Exception exception) {
+        } catch (Exception e) {
             return false;
         }
     }
 
-    // -------------------------- REQUEST RECORDS ----------------------
+    // ------------------------- CONNECT TWITCH -------------------------
+
+    public TwitchActionResult connectTwitch(String sessionToken) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            return TwitchActionResult.failure(
+                    "Your StreamForge session is missing."
+            );
+        }
+
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/api/twitch/connect"))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "Bearer " + sessionToken)
+                    .GET()
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(
+                    request,
+                    HttpResponse.BodyHandlers.ofString()
+            );
+
+            if (response.statusCode() == 302) {
+                String authorizationUrl = response.headers()
+                        .firstValue("Location")
+                        .orElse("");
+
+                if (!authorizationUrl.isBlank()) {
+                    java.awt.Desktop.getDesktop().browse(
+                            URI.create(authorizationUrl)
+                    );
+
+                    return new TwitchActionResult(
+                            true,
+                            "Twitch authorization opened in your browser."
+                    );
+                }
+            }
+
+            return TwitchActionResult.failure(
+                    "Unable to start Twitch authorization."
+            );
+
+        } catch (Exception e) {
+            return TwitchActionResult.failure(
+                    "Could not open Twitch authorization."
+            );
+        }
+    }
+
+    // ------------------------- TWITCH STATUS -------------------------
+
+    public TwitchStatusResult getTwitchStatus(String sessionToken) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            return TwitchStatusResult.failure(
+                    "Your StreamForge session is missing."
+            );
+        }
+
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/api/twitch/status"))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "Bearer " + sessionToken)
+                    .GET()
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(
+                    request,
+                    HttpResponse.BodyHandlers.ofString()
+            );
+
+            JsonNode json = objectMapper.readTree(response.body());
+
+            if (response.statusCode() == 200) {
+                boolean connected = json.path("connected").asBoolean(false);
+
+                return new TwitchStatusResult(
+                        true,
+                        connected,
+                        json.path("username").asText(""),
+                        json.path("displayName").asText(""),
+                        connected
+                                ? "Twitch account connected."
+                                : "No Twitch account is connected."
+                );
+            }
+
+            return TwitchStatusResult.failure(
+                    json.path("message").asText(
+                            "Unable to check Twitch connection."
+                    )
+            );
+
+        } catch (Exception e) {
+            return TwitchStatusResult.failure(
+                    "Could not check Twitch connection. "
+                            + "Make sure the backend is running."
+            );
+        }
+    }
+
+    // ------------------------- DISCONNECT TWITCH -------------------------
+
+    public TwitchActionResult disconnectTwitch(String sessionToken) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            return TwitchActionResult.failure(
+                    "Your StreamForge session is missing."
+            );
+        }
+
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/api/twitch/disconnect"))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "Bearer " + sessionToken)
+                    .DELETE()
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(
+                    request,
+                    HttpResponse.BodyHandlers.ofString()
+            );
+
+            JsonNode json = response.body().isBlank()
+                    ? objectMapper.createObjectNode()
+                    : objectMapper.readTree(response.body());
+
+            if (response.statusCode() == 200) {
+                return new TwitchActionResult(
+                        true,
+                        json.path("message").asText(
+                                "Twitch account disconnected."
+                        )
+                );
+            }
+
+            return TwitchActionResult.failure(
+                    json.path("message").asText(
+                            "Unable to disconnect Twitch account."
+                    )
+            );
+
+        } catch (Exception e) {
+            return TwitchActionResult.failure(
+                    "Could not disconnect Twitch. "
+                            + "Make sure the backend is running."
+            );
+        }
+    }
+
+    // ------------------------- REQUEST RECORDS -------------------------
 
     private record LoginRequest(
             String email,
@@ -189,7 +341,7 @@ public class BackendAuthClient {
             String password
     ) {}
 
-    // ------------------------- RESULT RECORDS ------------------------
+    // ------------------------- RESULT RECORDS -------------------------
 
     public record LoginResult(
             boolean successful,
@@ -218,6 +370,29 @@ public class BackendAuthClient {
             return new RegistrationResult(
                     false, 0, null, null, message
             );
+        }
+    }
+
+    public record TwitchStatusResult(
+            boolean successful,
+            boolean connected,
+            String username,
+            String displayName,
+            String message
+    ) {
+        public static TwitchStatusResult failure(String message) {
+            return new TwitchStatusResult(
+                    false, false, "", "", message
+            );
+        }
+    }
+
+    public record TwitchActionResult(
+            boolean successful,
+            String message
+    ) {
+        public static TwitchActionResult failure(String message) {
+            return new TwitchActionResult(false, message);
         }
     }
 }

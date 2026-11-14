@@ -1,6 +1,7 @@
 package org.example;
 
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
@@ -14,6 +15,9 @@ import javafx.stage.Stage;
 
 import org.example.models.User;
 import org.example.services.BackendAuthClient;
+import org.example.services.RegistrationService;
+
+import java.sql.SQLException;
 
 public class Main extends Application {
 
@@ -28,6 +32,7 @@ public class Main extends Application {
     private User currentUser;
     private final BackendAuthClient backendAuthClient = new BackendAuthClient();
     private String sessionToken;
+    private final RegistrationService registrationService = new RegistrationService();
 
     @Override
     public void start(Stage stage) {
@@ -204,40 +209,27 @@ public class Main extends Application {
         Button createButton = primaryButton("Create account   →");
         createButton.setOnAction(e -> {
             feedback.setText("");
-
-            String username = usernameField.getText().trim();
-            String email = emailField.getText().trim();
             String password = passwordField.getText();
-
-            if (username.isBlank() || email.isBlank() || password.isBlank()) {
-                feedback.setText("Please complete all fields.");
-                return;
-            }
 
             if (!password.equals(confirmField.getText())) {
                 feedback.setText("Your passwords do not match.");
                 return;
             }
 
-            if (password.length() < 8) {
-                feedback.setText("Your password must be at least 8 characters.");
-                return;
-            }
-
-            createButton.setDisable(true);
-            createButton.setText("Creating account...");
-
-            BackendAuthClient.RegistrationResult result =
-                    backendAuthClient.register(username, email, password);
-
-            createButton.setDisable(false);
-            createButton.setText("Create account   →");
-
-            if (result.successful()) {
+            try {
+                registrationService.registerUser(
+                        usernameField.getText(), emailField.getText(), password);
                 showLoginScreen("Your account was created. You can now sign in.");
-            } else {
-                feedback.setStyle("-fx-text-fill: #ff8585; -fx-font-size: 12px;");
-                feedback.setText(result.message());
+            } catch (IllegalArgumentException ex) {
+                feedback.setText(ex.getMessage());
+            } catch (SQLException ex) {
+                String error = ex.getMessage() == null ? "" : ex.getMessage().toLowerCase();
+                if (error.contains("duplicate") || error.contains("unique")) {
+                    feedback.setText("That username or email is already registered.");
+                } else {
+                    feedback.setText("Could not create your account. Check your database connection.");
+                    ex.printStackTrace();
+                }
             }
         });
 
@@ -760,13 +752,14 @@ public class Main extends Application {
     }
 
     private void buildSettingsPage(VBox content, User user) {
+        // ACCOUNT INFORMATION
         VBox accountCard = new VBox(12);
         accountCard.setPadding(new Insets(22));
         accountCard.setMaxWidth(650);
         accountCard.setStyle(
                 "-fx-background-color: " + CARD + ";" +
-                        "-fx-background-radius: 14; -fx-border-color: #292938;" +
-                        "-fx-border-radius: 14;"
+                "-fx-background-radius: 14; -fx-border-color: #292938;" +
+                "-fx-border-radius: 14;"
         );
 
         Label accountHeading = new Label("Account information");
@@ -782,6 +775,117 @@ public class Main extends Application {
 
         accountCard.getChildren().addAll(accountHeading, username, email, accountId);
 
+        // TWITCH ACCOUNT
+        VBox twitchCard = new VBox(14);
+        twitchCard.setPadding(new Insets(22));
+        twitchCard.setMaxWidth(650);
+        twitchCard.setStyle(
+                "-fx-background-color: " + CARD + ";" +
+                "-fx-background-radius: 14; -fx-border-color: #292938;" +
+                "-fx-border-radius: 14;"
+        );
+
+        Label twitchHeading = new Label("Twitch account");
+        twitchHeading.setTextFill(Color.web(TEXT));
+        twitchHeading.setFont(Font.font("Arial", FontWeight.BOLD, 17));
+
+        Label twitchDescription = new Label(
+                "Connect your Twitch account to prepare StreamForge for creator data."
+        );
+        twitchDescription.setTextFill(Color.web(MUTED));
+        twitchDescription.setWrapText(true);
+
+        Label twitchStatus = new Label("Checking Twitch connection...");
+        twitchStatus.setTextFill(Color.web(MUTED));
+
+        Label twitchUsername = new Label("");
+        twitchUsername.setTextFill(Color.web(TEXT));
+
+        Button connectButton = primaryButton("Connect Twitch");
+        connectButton.setMaxWidth(220);
+
+        Button refreshButton = secondaryButton("Refresh Status");
+        refreshButton.setMaxWidth(220);
+
+        Button disconnectButton = secondaryButton("Disconnect Twitch");
+        disconnectButton.setMaxWidth(220);
+        disconnectButton.setVisible(false);
+        disconnectButton.setManaged(false);
+
+        Label twitchFeedback = new Label("");
+        twitchFeedback.setWrapText(true);
+        twitchFeedback.setTextFill(Color.web(MUTED));
+
+        connectButton.setOnAction(e -> {
+            if (sessionToken == null) {
+                twitchFeedback.setText("Your session has expired. Please sign in again.");
+                return;
+            }
+
+            connectButton.setDisable(true);
+            twitchFeedback.setText("Opening Twitch authorization in your browser...");
+
+            Thread worker = new Thread(() -> {
+                BackendAuthClient.TwitchActionResult result =
+                        backendAuthClient.connectTwitch(sessionToken);
+
+                Platform.runLater(() -> {
+                    connectButton.setDisable(false);
+                    twitchFeedback.setText(result.message());
+                    if (result.successful()) {
+                        twitchStatus.setText(
+                                "Finish authorization in your browser, then select Refresh Status."
+                        );
+                    }
+                });
+            });
+            worker.setDaemon(true);
+            worker.start();
+        });
+
+        refreshButton.setOnAction(e -> refreshTwitchStatus(
+                twitchStatus, twitchUsername, twitchFeedback,
+                connectButton, disconnectButton, refreshButton
+        ));
+
+        disconnectButton.setOnAction(e -> {
+            Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION);
+            confirmation.setTitle("Disconnect Twitch");
+            confirmation.setHeaderText("Disconnect your Twitch account?");
+            confirmation.setContentText(
+                    "This removes the Twitch account linked to your StreamForge profile."
+            );
+
+            confirmation.showAndWait().ifPresent(response -> {
+                if (response == ButtonType.OK) {
+                    disconnectButton.setDisable(true);
+                    twitchFeedback.setText("Disconnecting Twitch...");
+
+                    Thread worker = new Thread(() -> {
+                        BackendAuthClient.TwitchActionResult result =
+                                backendAuthClient.disconnectTwitch(sessionToken);
+
+                        Platform.runLater(() -> {
+                            disconnectButton.setDisable(false);
+                            twitchFeedback.setText(result.message());
+                            refreshTwitchStatus(
+                                    twitchStatus, twitchUsername, twitchFeedback,
+                                    connectButton, disconnectButton, refreshButton
+                            );
+                        });
+                    });
+                    worker.setDaemon(true);
+                    worker.start();
+                }
+            });
+        });
+
+        twitchCard.getChildren().addAll(
+                twitchHeading, twitchDescription, twitchStatus, twitchUsername,
+                connectButton, refreshButton, disconnectButton, twitchFeedback
+        );
+
+        // SIGN OUT
         Button signOutButton = secondaryButton("Sign out of StreamForge");
         signOutButton.setMaxWidth(260);
         signOutButton.setOnAction(e -> {
@@ -793,7 +897,80 @@ public class Main extends Application {
             showLoginScreen(null);
         });
 
-        content.getChildren().addAll(accountCard, signOutButton);
+        content.getChildren().addAll(accountCard, twitchCard, signOutButton);
+
+        // Load the current Twitch connection status when Settings opens.
+        refreshTwitchStatus(
+                twitchStatus, twitchUsername, twitchFeedback,
+                connectButton, disconnectButton, refreshButton
+        );
+    }
+
+    private void refreshTwitchStatus(
+            Label status,
+            Label username,
+            Label feedback,
+            Button connectButton,
+            Button disconnectButton,
+            Button refreshButton
+    ) {
+        if (sessionToken == null) {
+            status.setText("You are not signed in.");
+            return;
+        }
+
+        refreshButton.setDisable(true);
+        status.setText("Checking Twitch connection...");
+
+        Thread worker = new Thread(() -> {
+            BackendAuthClient.TwitchStatusResult result =
+                    backendAuthClient.getTwitchStatus(sessionToken);
+
+            Platform.runLater(() -> {
+                refreshButton.setDisable(false);
+
+                if (!result.successful()) {
+                    status.setText("Unable to check Twitch connection.");
+                    status.setTextFill(Color.web(MUTED));
+                    username.setText("");
+                    feedback.setText(result.message());
+                    connectButton.setVisible(true);
+                    connectButton.setManaged(true);
+                    disconnectButton.setVisible(false);
+                    disconnectButton.setManaged(false);
+                    return;
+                }
+
+                if (result.connected()) {
+                    status.setText("Twitch connected");
+                    status.setTextFill(Color.web("#36d6a0"));
+
+                    String displayName = result.displayName();
+                    if (displayName == null || displayName.isBlank()) {
+                        displayName = result.username();
+                    }
+                    username.setText("Connected account: " + displayName);
+
+                    connectButton.setText("Reconnect Twitch");
+                    connectButton.setVisible(true);
+                    connectButton.setManaged(true);
+                    disconnectButton.setVisible(true);
+                    disconnectButton.setManaged(true);
+                } else {
+                    status.setText("Twitch not connected");
+                    status.setTextFill(Color.web(MUTED));
+                    username.setText("");
+
+                    connectButton.setText("Connect Twitch");
+                    connectButton.setVisible(true);
+                    connectButton.setManaged(true);
+                    disconnectButton.setVisible(false);
+                    disconnectButton.setManaged(false);
+                }
+            });
+        });
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private VBox emptyState(String headingText, String bodyText) {
