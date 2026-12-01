@@ -8,6 +8,8 @@ import javafx.scene.Scene;
 import javafx.scene.chart.*;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
@@ -18,6 +20,10 @@ import org.example.services.BackendAuthClient;
 import org.example.services.RegistrationService;
 
 import java.sql.SQLException;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 
 public class Main extends Application {
 
@@ -501,6 +507,30 @@ public class Main extends Application {
         bannerText.getChildren().addAll(bannerTitle, bannerSubtitle);
         banner.getChildren().addAll(bannerIcon, bannerText);
 
+        // REAL TWITCH LIVE STATUS PANEL
+        VBox livePanel = new VBox(10);
+        livePanel.setPadding(new Insets(18));
+        livePanel.setStyle(
+                "-fx-background-color: " + CARD + ";" +
+                        "-fx-background-radius: 14; -fx-border-color: #272735;" +
+                        "-fx-border-radius: 14;"
+        );
+        Label liveHeading = new Label("TWITCH LIVE STATUS");
+        liveHeading.setTextFill(Color.web(PURPLE));
+        liveHeading.setFont(Font.font("Arial", FontWeight.BOLD, 11));
+        Label liveStatusLabel = new Label("Checking Twitch live status...");
+        liveStatusLabel.setTextFill(Color.web(TEXT));
+        liveStatusLabel.setFont(Font.font("Arial", FontWeight.BOLD, 18));
+        Label liveStreamTitle = new Label("");
+        liveStreamTitle.setTextFill(Color.web(TEXT));
+        liveStreamTitle.setWrapText(true);
+        Label liveGame = new Label("");
+        liveGame.setTextFill(Color.web(MUTED));
+        Label liveViewers = new Label("");
+        liveViewers.setTextFill(Color.web(MUTED));
+        livePanel.getChildren().addAll(liveHeading, liveStatusLabel, liveStreamTitle, liveGame, liveViewers);
+        loadTwitchLiveStatus(liveStatusLabel, liveStreamTitle, liveGame, liveViewers);
+
         HBox metrics = new HBox(14);
         metrics.getChildren().addAll(
                 metricCard("Average Viewers", "--", "Connect a platform"),
@@ -580,11 +610,46 @@ public class Main extends Application {
         emptyActivity.setTextFill(Color.web(MUTED));
         activity.getChildren().addAll(activityHeading, activitySubtitle, emptyActivity);
 
-        content.getChildren().addAll(header, banner, metrics, chartContainer, activity);
+        content.getChildren().addAll(header, banner, livePanel, metrics, chartContainer, activity);
         root.setCenter(wrapInScrollPane(content));
 
         primaryStage.setScene(new Scene(root, 1440, 900));
         primaryStage.setTitle("StreamForge | Creator Dashboard");
+    }
+
+    private void loadTwitchLiveStatus(Label statusLabel, Label titleLabel, Label gameLabel, Label viewersLabel) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            statusLabel.setText("Twitch live status unavailable — sign in first.");
+            return;
+        }
+        Thread worker = new Thread(() -> {
+            BackendAuthClient.TwitchLiveResult result = backendAuthClient.getTwitchLiveStatus(sessionToken);
+            Platform.runLater(() -> {
+                if (!result.successful()) {
+                    statusLabel.setText("Unable to retrieve Twitch live status.");
+                    statusLabel.setTextFill(Color.web(MUTED));
+                    titleLabel.setText(result.message());
+                    gameLabel.setText("");
+                    viewersLabel.setText("");
+                    return;
+                }
+                if (result.live()) {
+                    statusLabel.setText("● LIVE — " + result.displayName());
+                    statusLabel.setTextFill(Color.web("#ff5757"));
+                    titleLabel.setText(result.title() == null || result.title().isBlank() ? "Live stream" : result.title());
+                    gameLabel.setText("Playing: " + (result.gameName() == null || result.gameName().isBlank() ? "Unknown game" : result.gameName()));
+                    viewersLabel.setText("Current viewers: " + (result.viewerCount() == null ? "Unavailable" : result.viewerCount()));
+                } else {
+                    statusLabel.setText("● OFFLINE — " + result.displayName());
+                    statusLabel.setTextFill(Color.web(MUTED));
+                    titleLabel.setText("Your Twitch channel is not currently live.");
+                    gameLabel.setText("");
+                    viewersLabel.setText("");
+                }
+            });
+        });
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private VBox createSidebar(User user, String selectedPage) {
@@ -697,27 +762,339 @@ public class Main extends Application {
     }
 
     private void buildStreamsPage(VBox content) {
-        HBox cards = new HBox(14,
-                metricCard("Total Streams", "--", "No platform connected"),
-                metricCard("Hours Streamed", "--", "No platform connected"),
-                metricCard("Average Viewers", "--", "No platform connected")
-        );
-        content.getChildren().addAll(cards, emptyState(
-                "No streams to display yet",
-                "Connect your Twitch account to import the stream history available through the platform."
-        ));
+        Label status = new Label("Loading stream history...");
+        status.setTextFill(Color.web(MUTED));
+
+        TableView<BackendAuthClient.StreamHistoryRecord> table = new TableView<>();
+        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
+        table.setPlaceholder(new Label("No saved streams found. Connect Twitch and stream to begin tracking."));
+        table.setFixedCellSize(42);
+        table.setStyle("-fx-background-color: " + CARD + "; -fx-control-inner-background: " + CARD + "; " +
+                "-fx-background-radius: 12; -fx-border-color: #292938; -fx-border-radius: 12; " +
+                "-fx-table-cell-border-color: #28283a; -fx-selection-bar: #3b3159; -fx-selection-bar-non-focused: #302941;");
+
+        TableColumn<BackendAuthClient.StreamHistoryRecord, String> titleCol = new TableColumn<>("Stream");
+        titleCol.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                safeText(data.getValue().streamTitle(), "Untitled stream")));
+        TableColumn<BackendAuthClient.StreamHistoryRecord, String> gameCol = new TableColumn<>("Game");
+        gameCol.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                safeText(data.getValue().gameName(), "Unknown game")));
+        TableColumn<BackendAuthClient.StreamHistoryRecord, String> dateCol = new TableColumn<>("Started");
+        dateCol.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                formatEasternDate(data.getValue().startedAt())));
+        TableColumn<BackendAuthClient.StreamHistoryRecord, String> durationCol = new TableColumn<>("Duration");
+        durationCol.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                formatDuration(data.getValue().durationSeconds())));
+        TableColumn<BackendAuthClient.StreamHistoryRecord, String> avgCol = new TableColumn<>("Average");
+        avgCol.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                "imported".equalsIgnoreCase(data.getValue().streamSource()) ? "Not recorded"
+                        : String.valueOf(data.getValue().averageViewers())));
+        TableColumn<BackendAuthClient.StreamHistoryRecord, String> peakCol = new TableColumn<>("Peak");
+        peakCol.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                "imported".equalsIgnoreCase(data.getValue().streamSource()) ? "Not recorded"
+                        : String.valueOf(data.getValue().peakViewers())));
+        TableColumn<BackendAuthClient.StreamHistoryRecord, String> samplesCol = new TableColumn<>("Samples");
+        samplesCol.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                "imported".equalsIgnoreCase(data.getValue().streamSource()) ? "Not recorded"
+                        : String.valueOf(data.getValue().viewerSamples())));
+        TableColumn<BackendAuthClient.StreamHistoryRecord, String> viewsCol = new TableColumn<>("VOD Views");
+        viewsCol.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                data.getValue().videoViews() == null ? "—" : String.valueOf(data.getValue().videoViews())));
+        TableColumn<BackendAuthClient.StreamHistoryRecord, String> sourceCol = new TableColumn<>("Source");
+        sourceCol.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                "imported".equalsIgnoreCase(data.getValue().streamSource()) ? "Twitch VOD" : "Tracked"));
+
+        table.getColumns().addAll(titleCol, gameCol, dateCol, durationCol, avgCol, peakCol, samplesCol, viewsCol, sourceCol);
+        table.setRowFactory(tv -> {
+            TableRow<BackendAuthClient.StreamHistoryRecord> row = new TableRow<>();
+            row.setStyle("-fx-background-color: " + CARD + "; -fx-text-fill: " + TEXT + ";");
+            row.setOnMouseEntered(e -> { if (!row.isEmpty()) row.setStyle("-fx-background-color: #202033;"); });
+            row.setOnMouseExited(e -> { if (!row.isEmpty()) row.setStyle("-fx-background-color: " + CARD + ";"); });
+            return row;
+        });
+
+        Button refresh = new Button("↻  Refresh");
+        refresh.setOnAction(e -> loadStreamHistory(table, status, content));
+        refresh.setStyle("-fx-background-color: " + PURPLE + "; -fx-text-fill: white; -fx-font-weight: bold; -fx-background-radius: 8; -fx-padding: 9 16;");
+        Button sync = new Button("↓  Sync Past Broadcasts");
+        sync.setOnAction(e -> syncPastBroadcasts(table, status, content));
+        sync.setStyle("-fx-background-color: #202033; -fx-text-fill: white; -fx-background-radius: 8; -fx-padding: 9 16; -fx-border-color: #343449; -fx-border-radius: 8;");
+        HBox top = new HBox(12, refresh, sync, status);
+        top.setAlignment(Pos.CENTER_LEFT);
+        top.setPadding(new Insets(2, 0, 6, 0));
+
+        VBox explanation = new VBox(12);
+        explanation.setPadding(new Insets(18));
+        explanation.setStyle("-fx-background-color: " + CARD + "; -fx-background-radius: 13; " +
+                "-fx-border-color: #292938; -fx-border-radius: 13;");
+        Label infoTitle = new Label("Understanding your stream history");
+        infoTitle.setTextFill(Color.web(TEXT));
+        infoTitle.setFont(Font.font("Arial", FontWeight.BOLD, 16));
+        Label intro = new Label("This table combines streams monitored by StreamForge while you were live and past broadcasts imported from Twitch. Imported VODs contain Twitch-provided details; viewer analytics are only shown when StreamForge actually collected them.");
+        intro.setTextFill(Color.web(MUTED)); intro.setWrapText(true);
+        GridPane definitions = new GridPane();
+        definitions.setHgap(20);
+        definitions.setVgap(12);
+        definitions.setMaxWidth(Double.MAX_VALUE);
+        definitions.setPrefWidth(Double.MAX_VALUE);
+        ColumnConstraints labelColumn = new ColumnConstraints();
+        labelColumn.setMinWidth(130);
+        labelColumn.setPrefWidth(150);
+        labelColumn.setMaxWidth(180);
+        ColumnConstraints descriptionColumn = new ColumnConstraints();
+        descriptionColumn.setPercentWidth(100);
+        descriptionColumn.setHgrow(Priority.ALWAYS);
+        definitions.getColumnConstraints().addAll(labelColumn, descriptionColumn);
+        String[][] items = {
+                {"Stream", "The broadcast title saved for this stream. It helps identify which content or topic you streamed."},
+                {"Game", "The game or category associated with the broadcast. If Twitch did not provide it, the table may show Unknown game."},
+                {"Started", "The date and time the stream began, displayed in Eastern Time."},
+                {"Duration", "How long the broadcast lasted, formatted in hours and minutes when needed."},
+                {"Average", "The average concurrent viewers measured from StreamForge's viewer snapshots during a tracked stream. Imported VODs show Not recorded when this data was not collected."},
+                {"Peak", "The highest concurrent-viewer count observed in the collected snapshots. It is not an estimate of historical viewers for imported VODs."},
+                {"Samples", "The number of viewer snapshots StreamForge collected during that stream. More samples provide more observations across the broadcast."},
+                {"VOD Views", "The view count Twitch provides for the saved broadcast video. This is a VOD total, not the number of people watching live at once."},
+                {"Source", "Tracked means StreamForge monitored the live stream and collected viewer snapshots. Twitch VOD means the broadcast was imported from Twitch; live analytics may not be available."}
+        };
+        for (int i = 0; i < items.length; i++) {
+            Label term = new Label(items[i][0]); term.setTextFill(Color.web("#c7a6ff")); term.setFont(Font.font("Arial", FontWeight.BOLD, 12));
+            Label desc = new Label(items[i][1]);
+            desc.setTextFill(Color.web(MUTED));
+            desc.setWrapText(true);
+            desc.setMaxWidth(Double.MAX_VALUE);
+            GridPane.setHgrow(desc, Priority.ALWAYS);
+            definitions.add(term, 0, i);
+            definitions.add(desc, 1, i);
+        }
+        explanation.setMaxWidth(Double.MAX_VALUE);
+        explanation.getChildren().addAll(infoTitle, intro, definitions);
+
+        content.getChildren().addAll(top, table, explanation);
+        VBox.setVgrow(table, Priority.ALWAYS);
+        loadStreamHistory(table, status, content);
+    }
+
+    private void loadStreamHistory(TableView<BackendAuthClient.StreamHistoryRecord> table,
+                                  Label status, VBox content) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            status.setText("Your StreamForge session is unavailable. Please log in again.");
+            return;
+        }
+        status.setText("Loading stream history...");
+        Thread worker = new Thread(() -> {
+            BackendAuthClient.StreamHistoryResult result = backendAuthClient.getStreamHistory(sessionToken);
+            Platform.runLater(() -> {
+                if (result == null || !result.successful()) {
+                    status.setText(result == null ? "Could not retrieve stream history." : result.message());
+                    return;
+                }
+                table.getItems().setAll(result.records());
+                status.setText(result.records().size() + " saved stream(s)");
+            });
+        }, "stream-history-loader");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private void syncPastBroadcasts(TableView<BackendAuthClient.StreamHistoryRecord> table,
+                                   Label status, VBox content) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            status.setText("Your StreamForge session is unavailable. Please log in again.");
+            return;
+        }
+        status.setText("Syncing past Twitch broadcasts...");
+        Thread worker = new Thread(() -> {
+            BackendAuthClient.VideoSyncResult result = backendAuthClient.syncPastBroadcasts(sessionToken);
+            Platform.runLater(() -> {
+                status.setText(result.message());
+                if (result.successful()) loadStreamHistory(table, status, content);
+            });
+        }, "twitch-video-sync");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private String formatEasternDate(String value) {
+        if (value == null || value.isBlank()) return "—";
+        try {
+            Instant instant = Instant.parse(value);
+            return DateTimeFormatter.ofPattern("M/d/yyyy h:mm a", Locale.US)
+                    .withZone(ZoneId.of("America/New_York")).format(instant);
+        } catch (Exception ignored) {
+            return value;
+        }
+    }
+
+    private String safeText(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    private String formatDuration(long seconds) {
+        if (seconds <= 0) return "—";
+        long hours = seconds / 3600;
+        long minutes = (seconds % 3600) / 60;
+        if (hours > 0) return hours + "h " + minutes + "m";
+        return minutes + "m";
     }
 
     private void buildAnalyticsPage(VBox content) {
-        HBox cards = new HBox(14,
-                metricCard("Follower Growth", "--", "Awaiting platform data"),
-                metricCard("Average Viewers", "--", "Awaiting platform data"),
-                metricCard("Engagement", "--", "Awaiting platform data")
-        );
-        content.getChildren().addAll(cards, emptyState(
-                "Your analytics will appear here",
-                "Once a creator platform is connected, StreamForge can show the metrics that platform makes available."
-        ));
+        VBox analyticsRoot = new VBox(18);
+        analyticsRoot.setMaxWidth(Double.MAX_VALUE);
+
+        HBox filters = new HBox(12);
+        filters.setAlignment(Pos.CENTER_LEFT);
+        filters.setPadding(new Insets(16));
+        filters.setStyle("-fx-background-color: " + CARD + "; -fx-background-radius: 14; -fx-border-color: #292938; -fx-border-radius: 14;");
+
+        ComboBox<String> dateFilter = new ComboBox<>();
+        dateFilter.getItems().addAll("All time", "Last 7 days", "Last 30 days", "Last 90 days");
+        dateFilter.setValue("All time");
+        styleComboBox(dateFilter);
+        ComboBox<String> gameFilter = new ComboBox<>();
+        gameFilter.setPromptText("All games");
+        styleComboBox(gameFilter);
+        ComboBox<String> durationFilter = new ComboBox<>();
+        durationFilter.getItems().addAll("Any duration", "Under 1 hour", "1–2 hours", "Over 2 hours");
+        durationFilter.setValue("Any duration");
+        styleComboBox(durationFilter);
+        Button apply = primaryButton("Apply Filters");
+        Button refresh = secondaryButton("↻ Refresh Data");
+        filters.getChildren().addAll(fieldLabel("DATE"), dateFilter, fieldLabel("GAME"), gameFilter, fieldLabel("LENGTH"), durationFilter, apply, refresh);
+
+        Label status = new Label("Loading recorded stream analytics...");
+        status.setTextFill(Color.web(MUTED));
+        HBox metricCards = new HBox(14);
+        metricCards.setAlignment(Pos.CENTER_LEFT);
+        VBox viewerChartPanel = analyticsPanel("VIEWER PERFORMANCE", "Average and peak viewers across tracked streams");
+        VBox gameChartPanel = analyticsPanel("GAME PERFORMANCE", "Average viewers by game");
+        VBox durationChartPanel = analyticsPanel("STREAM LENGTH", "Stream duration compared with average viewers");
+        HBox chartsRow = new HBox(14, viewerChartPanel, gameChartPanel);
+        HBox.setHgrow(viewerChartPanel, Priority.ALWAYS); HBox.setHgrow(gameChartPanel, Priority.ALWAYS);
+        HBox.setHgrow(durationChartPanel, Priority.ALWAYS);
+        VBox gameRankings = analyticsPanel("BEST PERFORMING GAMES", "Ranked using recorded average viewer counts");
+        HBox unavailable = new HBox(14);
+        VBox followerPanel = infoCard("Follower growth", "Follower history is not currently being collected by StreamForge. This panel will populate once follower snapshots are implemented.");
+        VBox chatPanel = infoCard("Chat activity", "Chat message data is not currently being collected. StreamForge will display this chart once chat tracking is implemented.");
+        followerPanel.setMaxWidth(Double.MAX_VALUE); chatPanel.setMaxWidth(Double.MAX_VALUE);
+        unavailable.getChildren().addAll(followerPanel, chatPanel);
+        HBox.setHgrow(followerPanel, Priority.ALWAYS); HBox.setHgrow(chatPanel, Priority.ALWAYS);
+
+        analyticsRoot.getChildren().addAll(filters, status, metricCards, chartsRow, durationChartPanel, gameRankings, unavailable);
+        content.getChildren().add(analyticsRoot);
+
+        apply.setOnAction(e -> refreshAnalyticsView(dateFilter, gameFilter, durationFilter, metricCards,
+                viewerChartPanel, gameChartPanel, durationChartPanel, gameRankings, status));
+        refresh.setOnAction(e -> loadAnalyticsData(dateFilter, gameFilter, durationFilter, metricCards,
+                viewerChartPanel, gameChartPanel, durationChartPanel, gameRankings, status, true));
+        loadAnalyticsData(dateFilter, gameFilter, durationFilter, metricCards,
+                viewerChartPanel, gameChartPanel, durationChartPanel, gameRankings, status, false);
+    }
+
+    private VBox analyticsPanel(String eyebrow, String heading) {
+        VBox panel = new VBox(12);
+        panel.setPadding(new Insets(18));
+        panel.setMinWidth(280);
+        panel.setMaxWidth(Double.MAX_VALUE);
+        panel.setStyle("-fx-background-color: " + CARD + "; -fx-background-radius: 14; -fx-border-color: #292938; -fx-border-radius: 14;");
+        Label label = new Label(eyebrow);
+        label.setTextFill(Color.web(PURPLE)); label.setFont(Font.font("Arial", FontWeight.BOLD, 11));
+        Label title = new Label(heading);
+        title.setTextFill(Color.web(TEXT)); title.setFont(Font.font("Arial", FontWeight.BOLD, 16)); title.setWrapText(true);
+        panel.getChildren().addAll(label, title);
+        return panel;
+    }
+
+    private void styleComboBox(ComboBox<String> box) {
+        box.setPrefWidth(150);
+        box.setStyle("-fx-background-color: #191923; -fx-text-fill: " + TEXT + "; -fx-border-color: #343449; -fx-border-radius: 8; -fx-background-radius: 8;");
+    }
+
+    private void loadAnalyticsData(ComboBox<String> dateFilter, ComboBox<String> gameFilter, ComboBox<String> durationFilter,
+                                  HBox cards, VBox viewerPanel, VBox gamePanel, VBox durationPanel, VBox rankingPanel,
+                                  Label status, boolean showLoading) {
+        if (sessionToken == null || sessionToken.isBlank()) { status.setText("Session unavailable. Please sign in again."); return; }
+        if (showLoading) status.setText("Refreshing analytics...");
+        Thread worker = new Thread(() -> {
+            BackendAuthClient.StreamHistoryResult result = backendAuthClient.getStreamHistory(sessionToken);
+            Platform.runLater(() -> {
+                if (result == null || !result.successful()) { status.setText(result == null ? "Could not retrieve stream history." : result.message()); return; }
+                java.util.List<BackendAuthClient.StreamHistoryRecord> tracked = result.records().stream()
+                        .filter(r -> "tracked".equalsIgnoreCase(r.streamSource()) && r.viewerSamples() > 0).toList();
+                java.util.List<String> games = tracked.stream().map(r -> safeText(r.gameName(), "Unknown game")).distinct().sorted().toList();
+                String previous = gameFilter.getValue();
+                gameFilter.getItems().setAll("All games"); gameFilter.getItems().addAll(games);
+                gameFilter.setValue(previous != null && gameFilter.getItems().contains(previous) ? previous : "All games");
+                renderAnalytics(tracked, dateFilter, gameFilter, durationFilter, cards, viewerPanel, gamePanel, durationPanel, rankingPanel, status);
+            });
+        }, "analytics-data-loader"); worker.setDaemon(true); worker.start();
+    }
+
+    private void refreshAnalyticsView(ComboBox<String> dateFilter, ComboBox<String> gameFilter, ComboBox<String> durationFilter,
+                                     HBox cards, VBox viewerPanel, VBox gamePanel, VBox durationPanel, VBox rankingPanel, Label status) {
+        // Fetch fresh records on filter application so this page never relies on fabricated chart values.
+        loadAnalyticsData(dateFilter, gameFilter, durationFilter, cards, viewerPanel, gamePanel, durationPanel, rankingPanel, status, true);
+    }
+
+    private void renderAnalytics(java.util.List<BackendAuthClient.StreamHistoryRecord> records,
+                                ComboBox<String> dateFilter, ComboBox<String> gameFilter, ComboBox<String> durationFilter,
+                                HBox cards, VBox viewerPanel, VBox gamePanel, VBox durationPanel, VBox rankingPanel, Label status) {
+        java.time.LocalDate cutoff = switch (dateFilter.getValue()) {
+            case "Last 7 days" -> java.time.LocalDate.now().minusDays(7);
+            case "Last 30 days" -> java.time.LocalDate.now().minusDays(30);
+            case "Last 90 days" -> java.time.LocalDate.now().minusDays(90);
+            default -> null;
+        };
+        java.util.List<BackendAuthClient.StreamHistoryRecord> filtered = records.stream().filter(r -> {
+            if (cutoff != null) { try { if (Instant.parse(r.startedAt()).atZone(ZoneId.of("America/New_York")).toLocalDate().isBefore(cutoff)) return false; } catch (Exception ignored) {} }
+            if (gameFilter.getValue() != null && !gameFilter.getValue().equals("All games") && !gameFilter.getValue().equals(safeText(r.gameName(), "Unknown game"))) return false;
+            long seconds = r.durationSeconds();
+            return switch (durationFilter.getValue()) { case "Under 1 hour" -> seconds < 3600; case "1–2 hours" -> seconds >= 3600 && seconds <= 7200; case "Over 2 hours" -> seconds > 7200; default -> true; };
+        }).sorted(java.util.Comparator.comparing(r -> r.startedAt() == null ? "" : r.startedAt())).toList();
+
+        cards.getChildren().clear();
+        viewerPanel.getChildren().removeIf(n -> n instanceof Chart || n instanceof Label && ((Label)n).getText().startsWith("No "));
+        gamePanel.getChildren().removeIf(n -> n instanceof Chart || n instanceof Label && ((Label)n).getText().startsWith("No "));
+        durationPanel.getChildren().removeIf(n -> n instanceof Chart || n instanceof Label && ((Label)n).getText().startsWith("No "));
+        rankingPanel.getChildren().removeIf(n -> n instanceof Label && ((Label)n).getText().startsWith("No ") || n instanceof VBox && n != rankingPanel.getChildren().get(0) && n != rankingPanel.getChildren().get(1));
+
+        int count = filtered.size();
+        double avg = count == 0 ? 0 : filtered.stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers).average().orElse(0);
+        int peak = filtered.stream().mapToInt(BackendAuthClient.StreamHistoryRecord::peakViewers).max().orElse(0);
+        long totalSeconds = filtered.stream().mapToLong(BackendAuthClient.StreamHistoryRecord::durationSeconds).sum();
+        cards.getChildren().addAll(metricCard("Tracked Streams", String.valueOf(count), "Eligible streams in current filters"),
+                metricCard("Average Viewers", count == 0 ? "—" : String.format(Locale.US, "%.1f", avg), "Average across selected streams"),
+                metricCard("Peak Viewers", count == 0 ? "—" : String.valueOf(peak), "Highest recorded peak"),
+                metricCard("Total Stream Time", count == 0 ? "—" : formatDuration(totalSeconds), "Duration of selected streams"));
+
+        if (filtered.isEmpty()) {
+            Label empty = new Label("No tracked streams match these filters yet."); empty.setTextFill(Color.web(MUTED));
+            viewerPanel.getChildren().add(empty); gamePanel.getChildren().add(new Label("No game data for these filters."));
+            durationPanel.getChildren().add(new Label("No duration data for these filters.")); rankingPanel.getChildren().add(new Label("No games to rank yet."));
+            status.setText("No tracked streams match the selected filters."); return;
+        }
+        CategoryAxis x = new CategoryAxis(); NumberAxis y = new NumberAxis();
+        x.setLabel("Stream date"); y.setLabel("Viewers"); x.setTickLabelFill(Color.web(MUTED)); y.setTickLabelFill(Color.web(MUTED));
+        LineChart<String, Number> trend = new LineChart<>(x, y); trend.setLegendVisible(true); trend.setAnimated(false); trend.setCreateSymbols(true); trend.setPrefHeight(320);
+        XYChart.Series<String, Number> averages = new XYChart.Series<>(); averages.setName("Average viewers");
+        XYChart.Series<String, Number> peaks = new XYChart.Series<>(); peaks.setName("Peak viewers");
+        for (var r : filtered) { String date = formatEasternDate(r.startedAt()); if (date.length() > 10) date = date.substring(0, 10); averages.getData().add(new XYChart.Data<>(date, r.averageViewers())); peaks.getData().add(new XYChart.Data<>(date, r.peakViewers())); }
+        trend.getData().addAll(averages, peaks); viewerPanel.getChildren().add(trend);
+
+        java.util.Map<String, java.util.List<BackendAuthClient.StreamHistoryRecord>> byGame = filtered.stream().collect(java.util.stream.Collectors.groupingBy(r -> safeText(r.gameName(), "Unknown game")));
+        java.util.List<java.util.Map.Entry<String, java.util.List<BackendAuthClient.StreamHistoryRecord>>> ranked = byGame.entrySet().stream().sorted((a,b) -> Double.compare(b.getValue().stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers).average().orElse(0), a.getValue().stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers).average().orElse(0))).toList();
+        CategoryAxis gx = new CategoryAxis(); NumberAxis gy = new NumberAxis(); gx.setTickLabelFill(Color.web(MUTED)); gy.setTickLabelFill(Color.web(MUTED));
+        BarChart<String, Number> gameChart = new BarChart<>(gx, gy); gameChart.setLegendVisible(false); gameChart.setAnimated(false); gameChart.setPrefHeight(280);
+        XYChart.Series<String, Number> gameSeries = new XYChart.Series<>();
+        for (var entry : ranked) gameSeries.getData().add(new XYChart.Data<>(entry.getKey(), entry.getValue().stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers).average().orElse(0)));
+        gameChart.getData().add(gameSeries); gamePanel.getChildren().add(gameChart);
+
+        CategoryAxis dx = new CategoryAxis(); NumberAxis dy = new NumberAxis(); dx.setTickLabelFill(Color.web(MUTED)); dy.setTickLabelFill(Color.web(MUTED));
+        BarChart<String, Number> durationChart = new BarChart<>(dx, dy); durationChart.setLegendVisible(false); durationChart.setAnimated(false); durationChart.setPrefHeight(250);
+        XYChart.Series<String, Number> durationSeries = new XYChart.Series<>();
+        for (var r : filtered) durationSeries.getData().add(new XYChart.Data<>(formatDuration(r.durationSeconds()) + " · " + formatEasternDate(r.startedAt()), r.averageViewers()));
+        durationChart.getData().add(durationSeries); durationPanel.getChildren().add(durationChart);
+        for (int i = 0; i < ranked.size(); i++) { var entry = ranked.get(i); double gameAvg = entry.getValue().stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers).average().orElse(0); VBox rankCard = infoCard("#" + (i + 1) + "  " + entry.getKey(), String.format(Locale.US, "%.1f average viewers  ·  %d tracked stream(s)", gameAvg, entry.getValue().size())); rankCard.setMaxWidth(Double.MAX_VALUE); rankingPanel.getChildren().add(rankCard); }
+        status.setText("Showing " + count + " tracked stream(s). Charts use recorded viewer snapshots; imported VODs without snapshots are excluded."); status.setTextFill(Color.web(MUTED));
     }
 
     private void buildRecommendationsPage(VBox content) {
@@ -801,6 +1178,41 @@ public class Main extends Application {
         Label twitchUsername = new Label("");
         twitchUsername.setTextFill(Color.web(TEXT));
 
+        VBox twitchProfileBox = new VBox(10);
+        twitchProfileBox.setPadding(new Insets(12));
+        twitchProfileBox.setStyle("-fx-background-color: #191923; -fx-background-radius: 10;");
+        twitchProfileBox.setVisible(false);
+        twitchProfileBox.setManaged(false);
+
+        ImageView twitchProfileImage = new ImageView();
+        twitchProfileImage.setFitWidth(86);
+        twitchProfileImage.setFitHeight(86);
+        twitchProfileImage.setPreserveRatio(true);
+        twitchProfileImage.setStyle("-fx-background-radius: 50;");
+
+        Label profileDisplayName = new Label();
+        profileDisplayName.setTextFill(Color.web(TEXT));
+        profileDisplayName.setFont(Font.font("Arial", FontWeight.BOLD, 18));
+
+        Label profileUsername = new Label();
+        profileUsername.setTextFill(Color.web(MUTED));
+
+        Label profileUserId = new Label();
+        profileUserId.setTextFill(Color.web(MUTED));
+        profileUserId.setWrapText(true);
+
+        Label profileDescription = new Label();
+        profileDescription.setTextFill(Color.web(MUTED));
+        profileDescription.setWrapText(true);
+
+        Hyperlink profileLink = new Hyperlink("Open Twitch profile");
+        profileLink.setStyle("-fx-text-fill: #aa86ff;");
+
+        HBox profileHeader = new HBox(14, twitchProfileImage,
+                new VBox(6, profileDisplayName, profileUsername, profileUserId));
+        profileHeader.setAlignment(Pos.CENTER_LEFT);
+        twitchProfileBox.getChildren().addAll(profileHeader, profileDescription, profileLink);
+
         Button connectButton = primaryButton("Connect Twitch");
         connectButton.setMaxWidth(220);
 
@@ -845,7 +1257,9 @@ public class Main extends Application {
 
         refreshButton.setOnAction(e -> refreshTwitchStatus(
                 twitchStatus, twitchUsername, twitchFeedback,
-                connectButton, disconnectButton, refreshButton
+                connectButton, disconnectButton, refreshButton,
+                twitchProfileBox, twitchProfileImage, profileDisplayName,
+                profileUsername, profileUserId, profileDescription, profileLink
         ));
 
         disconnectButton.setOnAction(e -> {
@@ -870,7 +1284,9 @@ public class Main extends Application {
                             twitchFeedback.setText(result.message());
                             refreshTwitchStatus(
                                     twitchStatus, twitchUsername, twitchFeedback,
-                                    connectButton, disconnectButton, refreshButton
+                                    connectButton, disconnectButton, refreshButton,
+                                    twitchProfileBox, twitchProfileImage, profileDisplayName,
+                                    profileUsername, profileUserId, profileDescription, profileLink
                             );
                         });
                     });
@@ -882,7 +1298,7 @@ public class Main extends Application {
 
         twitchCard.getChildren().addAll(
                 twitchHeading, twitchDescription, twitchStatus, twitchUsername,
-                connectButton, refreshButton, disconnectButton, twitchFeedback
+                twitchProfileBox, connectButton, refreshButton, disconnectButton, twitchFeedback
         );
 
         // SIGN OUT
@@ -902,7 +1318,9 @@ public class Main extends Application {
         // Load the current Twitch connection status when Settings opens.
         refreshTwitchStatus(
                 twitchStatus, twitchUsername, twitchFeedback,
-                connectButton, disconnectButton, refreshButton
+                connectButton, disconnectButton, refreshButton,
+                twitchProfileBox, twitchProfileImage, profileDisplayName,
+                profileUsername, profileUserId, profileDescription, profileLink
         );
     }
 
@@ -912,7 +1330,14 @@ public class Main extends Application {
             Label feedback,
             Button connectButton,
             Button disconnectButton,
-            Button refreshButton
+            Button refreshButton,
+            VBox profileBox,
+            ImageView profileImage,
+            Label profileDisplayName,
+            Label profileUsername,
+            Label profileUserId,
+            Label profileDescription,
+            Hyperlink profileLink
     ) {
         if (sessionToken == null) {
             status.setText("You are not signed in.");
@@ -933,6 +1358,8 @@ public class Main extends Application {
                     status.setText("Unable to check Twitch connection.");
                     status.setTextFill(Color.web(MUTED));
                     username.setText("");
+                    profileBox.setVisible(false);
+                    profileBox.setManaged(false);
                     feedback.setText(result.message());
                     connectButton.setVisible(true);
                     connectButton.setManaged(true);
@@ -950,6 +1377,8 @@ public class Main extends Application {
                         displayName = result.username();
                     }
                     username.setText("Connected account: " + displayName);
+                    loadTwitchProfile(profileBox, profileImage, profileDisplayName,
+                            profileUsername, profileUserId, profileDescription, profileLink, feedback);
 
                     connectButton.setText("Reconnect Twitch");
                     connectButton.setVisible(true);
@@ -960,6 +1389,8 @@ public class Main extends Application {
                     status.setText("Twitch not connected");
                     status.setTextFill(Color.web(MUTED));
                     username.setText("");
+                    profileBox.setVisible(false);
+                    profileBox.setManaged(false);
 
                     connectButton.setText("Connect Twitch");
                     connectButton.setVisible(true);
@@ -967,6 +1398,57 @@ public class Main extends Application {
                     disconnectButton.setVisible(false);
                     disconnectButton.setManaged(false);
                 }
+            });
+        });
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private void loadTwitchProfile(
+            VBox profileBox, ImageView profileImage, Label displayName,
+            Label username, Label userId, Label description,
+            Hyperlink profileLink, Label feedback) {
+        if (sessionToken == null) return;
+
+        profileBox.setVisible(true);
+        profileBox.setManaged(true);
+        displayName.setText("Loading Twitch profile...");
+
+        Thread worker = new Thread(() -> {
+            BackendAuthClient.TwitchProfileResult result =
+                    backendAuthClient.getTwitchProfile(sessionToken);
+
+            Platform.runLater(() -> {
+                if (!result.successful()) {
+                    displayName.setText("Unable to load Twitch profile");
+                    feedback.setText(result.message());
+                    return;
+                }
+
+                displayName.setText(result.displayName() == null || result.displayName().isBlank()
+                        ? result.username() : result.displayName());
+                username.setText("Username: " + result.username());
+                userId.setText("Twitch User ID: " + result.twitchUserId());
+                description.setText(result.description() == null || result.description().isBlank()
+                        ? "No profile description provided." : result.description());
+
+                if (result.profileImageUrl() != null && !result.profileImageUrl().isBlank()) {
+                    try {
+                        Image image = new Image(result.profileImageUrl(), true);
+                        profileImage.setImage(image);
+                    } catch (Exception ignored) {
+                        profileImage.setImage(null);
+                    }
+                }
+
+                profileLink.setOnAction(e -> {
+                    try {
+                        java.awt.Desktop.getDesktop().browse(java.net.URI.create(result.profileUrl()));
+                    } catch (Exception ex) {
+                        feedback.setText("Unable to open Twitch profile link.");
+                    }
+                });
+                feedback.setText("Twitch profile information loaded.");
             });
         });
         worker.setDaemon(true);
