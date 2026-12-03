@@ -14,6 +14,7 @@ import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.stage.Stage;
+import javafx.util.StringConverter;
 import javafx.stage.FileChooser;
 
 import org.example.models.User;
@@ -1791,47 +1792,59 @@ public class Main extends Application {
                 );
                 followerPanel.getChildren().add(growthMetrics);
 
-                CategoryAxis timeAxis = new CategoryAxis();
+                int lastIndex = Math.max(1, snapshots.size() - 1);
+                int labelStep = Math.max(1, (int) Math.ceil(lastIndex / 6.0));
+
+                NumberAxis timeAxis = new NumberAxis(0, lastIndex, labelStep);
                 NumberAxis followerAxis = new NumberAxis();
                 timeAxis.setLabel("Captured time (Eastern)");
                 followerAxis.setLabel("Followers");
                 timeAxis.setTickLabelFill(Color.web(MUTED));
                 followerAxis.setTickLabelFill(Color.web(MUTED));
+                timeAxis.setMinorTickVisible(false);
+                timeAxis.setForceZeroInRange(true);
+                timeAxis.setTickLabelFormatter(new StringConverter<Number>() {
+                    @Override
+                    public String toString(Number value) {
+                        int index = Math.max(0, Math.min(snapshots.size() - 1,
+                                (int) Math.round(value.doubleValue())));
+                        String capturedAt = snapshots.get(index).capturedAt();
+                        try {
+                            return DateTimeFormatter.ofPattern("M/d h:mm a", Locale.US)
+                                    .withZone(ZoneId.of("America/New_York"))
+                                    .format(Instant.parse(capturedAt));
+                        } catch (Exception ignored) {
+                            return capturedAt;
+                        }
+                    }
 
-                LineChart<String, Number> chart =
+                    @Override
+                    public Number fromString(String value) {
+                        return 0;
+                    }
+                });
+
+                LineChart<Number, Number> chart =
                         new LineChart<>(timeAxis, followerAxis);
                 chart.setTitle("");
                 chart.setLegendVisible(false);
                 chart.setAnimated(false);
-                chart.setCreateSymbols(true);
+                chart.setCreateSymbols(false);
+                chart.setAlternativeColumnFillVisible(false);
+                chart.setAlternativeRowFillVisible(false);
+                chart.setHorizontalGridLinesVisible(true);
+                chart.setVerticalGridLinesVisible(false);
                 chart.setPrefHeight(300);
                 chart.setMinHeight(260);
                 chart.setStyle("-fx-background-color: transparent;");
 
-                XYChart.Series<String, Number> series = new XYChart.Series<>();
+                XYChart.Series<Number, Number> series = new XYChart.Series<>();
                 series.setName("Twitch followers");
 
-                for (BackendAuthClient.FollowerSnapshotRecord snapshot : snapshots) {
-                    String timeLabel;
-                    try {
-                        timeLabel = DateTimeFormatter.ofPattern("M/d h:mm a", Locale.US)
-                                .withZone(ZoneId.of("America/New_York"))
-                                .format(Instant.parse(snapshot.capturedAt()));
-                    } catch (Exception ignored) {
-                        timeLabel = snapshot.capturedAt();
-                    }
-
-                    XYChart.Data<String, Number> point =
-                            new XYChart.Data<>(timeLabel, snapshot.followerCount());
-                    String tooltipText = "Followers: "
-                            + String.format(Locale.US, "%,d", snapshot.followerCount())
-                            + "\\nCaptured: " + timeLabel;
-                    point.nodeProperty().addListener((obs, oldNode, node) -> {
-                        if (node != null) {
-                            Tooltip.install(node, new Tooltip(tooltipText));
-                        }
-                    });
-                    series.getData().add(point);
+                for (int i = 0; i < snapshots.size(); i++) {
+                    BackendAuthClient.FollowerSnapshotRecord snapshot = snapshots.get(i);
+                    series.getData().add(new XYChart.Data<>(
+                            i, snapshot.followerCount()));
                 }
 
                 chart.getData().add(series);
@@ -1984,31 +1997,137 @@ public class Main extends Application {
     }
 
     private void buildRecommendationsPage(VBox content) {
-        VBox recommendationRoot = new VBox(16);
+        VBox recommendationRoot = new VBox(20);
         recommendationRoot.setMaxWidth(Double.MAX_VALUE);
 
-        Label intro = new Label(
-                "These suggestions are based on your recorded Twitch streams, viewer samples, chat activity, and follower snapshots. StreamForge does not use sample numbers.");
-        intro.setTextFill(Color.web(MUTED));
-        intro.setWrapText(true);
+        VBox hero = new VBox(10);
+        hero.setPadding(new Insets(24));
+        hero.setMaxWidth(Double.MAX_VALUE);
+        hero.setStyle("-fx-background-color: linear-gradient(to right, #211735, #151520); -fx-background-radius: 18; -fx-border-color: #49336b; -fx-border-radius: 18;");
 
-        HBox actions = new HBox(10);
+        Label eyebrow = new Label("CREATOR GROWTH INTELLIGENCE");
+        eyebrow.setTextFill(Color.web("#b99aff"));
+        eyebrow.setFont(Font.font("Arial", FontWeight.BOLD, 11));
+        Label heading = new Label("Make your next stream a smarter one.");
+        heading.setTextFill(Color.web(TEXT));
+        heading.setFont(Font.font("Arial", FontWeight.BOLD, 25));
+        heading.setWrapText(true);
+        Label intro = new Label("StreamForge looks for patterns in your actual stream history, viewer samples, chat activity, and channel growth — then turns those patterns into practical experiments.");
+        intro.setTextFill(Color.web("#c1bdd0"));
+        intro.setWrapText(true);
+        intro.setMaxWidth(850);
+        hero.getChildren().addAll(eyebrow, heading, intro);
+
+        HBox actions = new HBox(12);
         actions.setAlignment(Pos.CENTER_LEFT);
-        Button refresh = secondaryButton("↻  Refresh Recommendations");
-        Label status = new Label("Analyzing your creator data...");
+        Button refresh = primaryButton("↻  Analyze My Data");
+        Label status = new Label("Preparing your creator insights...");
         status.setTextFill(Color.web(MUTED));
+        status.setWrapText(true);
         actions.getChildren().addAll(refresh, status);
 
+        HBox summary = new HBox(12);
+        summary.setMaxWidth(Double.MAX_VALUE);
         VBox results = new VBox(14);
         results.setMaxWidth(Double.MAX_VALUE);
-        recommendationRoot.getChildren().addAll(intro, actions, results);
+        recommendationRoot.getChildren().addAll(hero, actions, summary,
+                sectionHeading("YOUR GROWTH PLAYBOOK", "Evidence-backed insights and the next moves to test."), results);
         content.getChildren().add(recommendationRoot);
 
-        refresh.setOnAction(e -> loadRecommendations(results, status, refresh));
-        loadRecommendations(results, status, refresh);
+        refresh.setOnAction(e -> loadRecommendations(results, status, refresh, summary));
+        loadRecommendations(results, status, refresh, summary);
     }
 
-    private void loadRecommendations(VBox results, Label status, Button refresh) {
+    private HBox sectionHeading(String titleText, String subtitleText) {
+        HBox box = new HBox(8);
+        box.setAlignment(Pos.CENTER_LEFT);
+        VBox text = new VBox(3);
+        Label title = new Label(titleText);
+        title.setTextFill(Color.web(PURPLE));
+        title.setFont(Font.font("Arial", FontWeight.BOLD, 11));
+        Label subtitle = new Label(subtitleText);
+        subtitle.setTextFill(Color.web(MUTED));
+        subtitle.setWrapText(true);
+        text.getChildren().addAll(title, subtitle);
+        box.getChildren().add(text);
+        return box;
+    }
+
+    private VBox recommendationMetric(String title, String value, String note) {
+        VBox card = new VBox(7);
+        card.setPadding(new Insets(16));
+        card.setMaxWidth(Double.MAX_VALUE);
+        card.setMinWidth(130);
+        HBox.setHgrow(card, Priority.ALWAYS);
+        card.setStyle("-fx-background-color: " + CARD + "; -fx-background-radius: 13; -fx-border-color: #302b40; -fx-border-radius: 13;");
+        Label label = new Label(title.toUpperCase(Locale.US));
+        label.setTextFill(Color.web(MUTED));
+        label.setFont(Font.font("Arial", FontWeight.BOLD, 10));
+        Label number = new Label(value);
+        number.setTextFill(Color.web(TEXT));
+        number.setFont(Font.font("Arial", FontWeight.BOLD, 24));
+        Label detail = new Label(note);
+        detail.setTextFill(Color.web(MUTED));
+        detail.setFont(Font.font(10));
+        detail.setWrapText(true);
+        card.getChildren().addAll(label, number, detail);
+        return card;
+    }
+
+    private void showRecommendationSummary(HBox summary,
+            List<BackendAuthClient.StreamHistoryRecord> tracked,
+            BackendAuthClient.ChatActivityResult chatResult,
+            BackendAuthClient.FollowerSnapshotResult followerResult) {
+        summary.getChildren().clear();
+        int totalSamples = tracked.stream().mapToInt(BackendAuthClient.StreamHistoryRecord::viewerSamples).sum();
+        long games = tracked.stream().map(BackendAuthClient.StreamHistoryRecord::gameName)
+                .filter(v -> v != null && !v.isBlank()).distinct().count();
+        int chatMinutes = chatResult != null && chatResult.successful() ? chatResult.records().size() : 0;
+        int followerPoints = followerResult != null && followerResult.successful() ? followerResult.snapshots().size() : 0;
+        summary.getChildren().addAll(
+                recommendationMetric("Tracked streams", String.valueOf(tracked.size()), "Streams with recorded viewer data"),
+                recommendationMetric("Viewer samples", String.valueOf(totalSamples), "Collected during live broadcasts"),
+                recommendationMetric("Games compared", String.valueOf(games), "Distinct game categories"),
+                recommendationMetric("Chat minutes", String.valueOf(chatMinutes), "Minute buckets with message counts"),
+                recommendationMetric("Follower snapshots", String.valueOf(followerPoints), "Channel-wide checkpoints"));
+    }
+
+    private VBox recommendationCard(String category, String titleText, String evidence,
+                                    String action, String limitation) {
+        VBox card = new VBox(11);
+        card.setPadding(new Insets(19));
+        card.setMaxWidth(Double.MAX_VALUE);
+        card.setStyle("-fx-background-color: " + CARD + "; -fx-background-radius: 15; -fx-border-color: #302b40; -fx-border-radius: 15;");
+        Label tag = new Label(category.toUpperCase(Locale.US));
+        tag.setTextFill(Color.web("#b99aff"));
+        tag.setFont(Font.font("Arial", FontWeight.BOLD, 10));
+        Label title = new Label(titleText);
+        title.setTextFill(Color.web(TEXT));
+        title.setFont(Font.font("Arial", FontWeight.BOLD, 16));
+        title.setWrapText(true);
+        Label evidenceLabel = new Label(evidence);
+        evidenceLabel.setTextFill(Color.web("#c0bdce"));
+        evidenceLabel.setWrapText(true);
+        evidenceLabel.setMaxWidth(900);
+        VBox actionBox = new VBox(5);
+        actionBox.setPadding(new Insets(12));
+        actionBox.setStyle("-fx-background-color: #201a2d; -fx-background-radius: 10; -fx-border-color: #45345e; -fx-border-radius: 10;");
+        Label actionTitle = new Label("WHAT TO DO NEXT");
+        actionTitle.setTextFill(Color.web("#b99aff"));
+        actionTitle.setFont(Font.font("Arial", FontWeight.BOLD, 10));
+        Label actionText = new Label(action);
+        actionText.setTextFill(Color.web(TEXT));
+        actionText.setWrapText(true);
+        actionBox.getChildren().addAll(actionTitle, actionText);
+        Label caveat = new Label("READ THIS RIGHT: " + limitation);
+        caveat.setTextFill(Color.web(MUTED));
+        caveat.setFont(Font.font(10));
+        caveat.setWrapText(true);
+        card.getChildren().addAll(tag, title, evidenceLabel, actionBox, caveat);
+        return card;
+    }
+
+    private void loadRecommendations(VBox results, Label status, Button refresh, HBox summary) {
         if (sessionToken == null || sessionToken.isBlank()) {
             status.setText("Your session is unavailable. Please sign in again.");
             return;
@@ -2017,6 +2136,7 @@ public class Main extends Application {
         refresh.setDisable(true);
         status.setText("Analyzing your recorded Twitch data...");
         results.getChildren().clear();
+        summary.getChildren().clear();
         Label loading = new Label("Loading stream performance, chat activity, and follower history...");
         loading.setTextFill(Color.web(MUTED));
         results.getChildren().add(loading);
@@ -2048,6 +2168,8 @@ public class Main extends Application {
                                 .filter(r -> "tracked".equalsIgnoreCase(r.streamSource()))
                                 .filter(r -> r.viewerSamples() > 0)
                                 .toList();
+
+                showRecommendationSummary(summary, tracked, chatResult, followerResult);
 
                 if (tracked.isEmpty()) {
                     status.setText("Waiting for recorded stream data.");
@@ -2125,7 +2247,9 @@ public class Main extends Application {
             detail += " You only have one game category with recorded data so far, so compare it with another game after a few more streams.";
         }
 
-        results.getChildren().add(infoCard("Game with the strongest viewer performance", detail));
+        results.getChildren().add(recommendationCard("GAME STRATEGY", "Build around the game showing your strongest viewer results", detail,
+                "Run a controlled comparison: stream this game in two similar time slots, keep the stream length close, and compare average viewers, peak viewers, chat rate, and follower change after each session.",
+                "This is an average from the streams currently recorded, not proof that the game alone caused the result. A small sample can be affected by day, time, title, and promotion."));
         return 1;
     }
 
@@ -2169,7 +2293,9 @@ public class Main extends Application {
                 "Streams that started between %s and %s Eastern time averaged %.1f viewers across %d tracked streams. Consider testing this start time again and compare it with other time slots. This is an early pattern, not a guarantee of future results.",
                 timeLabel, nextHourLabel, averageViewers, strongestHour.get().getValue().size());
 
-        results.getChildren().add(infoCard("Look at your strongest starting time", detail));
+        results.getChildren().add(recommendationCard("SCHEDULING", "Test the time window that has performed best so far", detail,
+                "Schedule your next two comparable streams around this start time. Then test a different time slot with the same game and a similar duration. Compare the results rather than changing everything at once.",
+                "Only start hours with at least two recorded streams are considered. This is an early pattern and does not measure every hour of the stream."));
         return 1;
     }
 
@@ -2179,9 +2305,10 @@ public class Main extends Application {
             BackendAuthClient.ChatActivityResult chatResult) {
 
         if (chatResult == null || !chatResult.successful() || chatResult.records().isEmpty()) {
-            results.getChildren().add(infoCard(
-                    "Build a chat activity history",
-                    "StreamForge does not have chat records to compare yet. Keep the chat collector running during your next Twitch streams. Once message counts are recorded, StreamForge can identify which streams had the strongest chat activity."));
+            results.getChildren().add(recommendationCard("COMMUNITY", "Collect enough chat activity to learn what gets viewers talking",
+                    "There are not enough recorded chat messages yet to compare conversation levels across your streams.",
+                    "Keep StreamForge running during your next live sessions. After several streams, compare messages per live minute by game and stream format. Look for segments where chat rises alongside viewer counts.",
+                    "StreamForge stores message counts by minute, not message text or usernames. It cannot identify the exact topic that caused a chat spike."));
             return 1;
         }
 
@@ -2200,9 +2327,10 @@ public class Main extends Application {
                 .toList();
 
         if (withChat.isEmpty()) {
-            results.getChildren().add(infoCard(
-                    "Collect chat activity for more streams",
-                    "Chat activity exists, but it could not be matched to the tracked streams in this view. Keep StreamForge running during future streams so it can compare chat activity with viewer performance."));
+            results.getChildren().add(recommendationCard("COMMUNITY", "Connect chat activity to more tracked streams",
+                    "Chat minute records exist, but they do not currently match the tracked streams being compared.",
+                    "Keep the chat collector connected during future streams and refresh this page after the next session. The goal is to compare messages per minute across multiple streams, not just total message counts.",
+                    "Unmatched chat records are excluded so StreamForge does not attribute activity to the wrong broadcast."));
             return 1;
         }
 
@@ -2220,7 +2348,9 @@ public class Main extends Application {
                 bestRate, safeText(best.streamTitle(), "Untitled stream"),
                 safeText(best.gameName(), "Unknown game"));
 
-        results.getChildren().add(infoCard("Repeat content that encouraged conversation", detail));
+        results.getChildren().add(recommendationCard("COMMUNITY", "Use your strongest chat session as a format to test", detail,
+                "Review the stream VOD and note what was happening during its most active sections. Try one similar segment in your next stream, then compare messages per minute and average viewers.",
+                "The current comparison uses total recorded messages divided by stream duration. It does not identify which exact moments or topics created the activity."));
         return 1;
     }
 
@@ -2249,7 +2379,9 @@ public class Main extends Application {
                 + durationLabel + " and averaged " + best.averageViewers()
                 + " viewers. Use that length as a reference, not a fixed rule; compare a few streams before deciding what duration works best.";
 
-        results.getChildren().add(infoCard("Use your strongest stream as a duration reference", detail));
+        results.getChildren().add(recommendationCard("STREAM FORMAT", "Use your best-performing stream length as a test point", detail,
+                "Try one stream near this length and another that is modestly shorter or longer. Keep the game and start time as consistent as possible, then compare average viewers and chat rate.",
+                "One strong stream does not establish an ideal duration. Viewer performance can also depend on game, day, start time, and audience availability."));
         return 1;
     }
 
@@ -2280,7 +2412,9 @@ public class Main extends Application {
                 "Your recorded channel follower count %s by %s (%.2f%%) between the first and latest saved snapshots. Keep tracking this trend and compare it with future streaming periods. These snapshots show channel-wide change and do not attribute new followers to a specific stream.",
                 direction, changeText, percent);
 
-        results.getChildren().add(infoCard("Track your channel's follower trend", detail));
+        results.getChildren().add(recommendationCard("CHANNEL GROWTH", "Measure follower growth across streaming periods", detail,
+                "Record follower totals before and after several streaming periods. Compare the change across weeks and note which games, schedules, and content formats were used during each period.",
+                "Follower snapshots are channel-wide. StreamForge cannot currently attribute those new followers to one specific stream or game."));
         return 1;
     }
 
@@ -2661,44 +2795,160 @@ public class Main extends Application {
 
     private void buildGoalsPage(VBox content) {
         VBox panel = analyticsPanel("CREATOR PROGRESS", "Your streaming goals");
-        Label intro = new Label("Set targets for your channel and let StreamForge compare them with your recorded Twitch data. Progress refreshes when you open this page or press Refresh.");
+        Label intro = new Label("Turn your channel targets into a clear plan. StreamForge checks your saved Twitch data and shows how close you are to each milestone.");
         intro.setTextFill(Color.web(MUTED));
         intro.setWrapText(true);
-        intro.setMaxWidth(850);
+        intro.setMaxWidth(900);
+
+        javafx.collections.ObservableList<GoalEntry> rows = javafx.collections.FXCollections.observableArrayList(loadGoalEntries());
+
+        Label totalValue = new Label("0");
+        Label completedValue = new Label("0");
+        Label activeValue = new Label("0");
+        Label totalCaption = new Label("Saved goals");
+        Label completedCaption = new Label("Targets reached");
+        Label activeCaption = new Label("In progress");
+        for (Label label : List.of(totalValue, completedValue, activeValue)) {
+            label.setTextFill(Color.web(TEXT));
+            label.setFont(Font.font("Arial", FontWeight.BOLD, 25));
+        }
+        for (Label label : List.of(totalCaption, completedCaption, activeCaption)) label.setTextFill(Color.web(MUTED));
+        HBox summary = new HBox(12,
+                goalSummaryCard("GOAL OVERVIEW", totalValue, totalCaption, "#9561ff"),
+                goalSummaryCard("MILESTONES", completedValue, completedCaption, "#75d6ad"),
+                goalSummaryCard("NEXT TARGETS", activeValue, activeCaption, "#67b8ff"));
+        summary.setFillHeight(true);
+        for (javafx.scene.Node node : summary.getChildren()) HBox.setHgrow(node, Priority.ALWAYS);
+
+        VBox createCard = new VBox(12);
+        createCard.setPadding(new Insets(18));
+        createCard.setStyle("-fx-background-color: #191925; -fx-background-radius: 13; -fx-border-color: #343044; -fx-border-radius: 13;");
+        Label createEyebrow = new Label("BUILD YOUR NEXT MILESTONE");
+        createEyebrow.setTextFill(Color.web(PURPLE));
+        createEyebrow.setFont(Font.font("Arial", FontWeight.BOLD, 10));
+        Label createTitle = new Label("Add a creator goal");
+        createTitle.setTextFill(Color.web(TEXT));
+        createTitle.setFont(Font.font("Arial", FontWeight.BOLD, 16));
+        Label createHint = new Label("Choose one metric and set a target you can work toward.");
+        createHint.setTextFill(Color.web(MUTED));
+        createHint.setWrapText(true);
 
         ComboBox<String> typeField = new ComboBox<>();
         typeField.getItems().addAll("Followers", "Average viewers", "Chat messages per minute", "Streams this week");
-        typeField.setPromptText("Choose a goal");
-        typeField.setPrefWidth(250);
+        typeField.setPromptText("Choose a goal metric");
+        typeField.setPrefWidth(260);
+        typeField.setMaxWidth(Double.MAX_VALUE);
+        styleComboBox(typeField);
         TextField targetField = new TextField();
         targetField.setPromptText("Target number");
         styleInput(targetField);
-        targetField.setPrefWidth(150);
+        targetField.setPrefWidth(170);
+        targetField.setMaxWidth(Double.MAX_VALUE);
+        Button addButton = primaryButton("＋  Add Goal");
+        HBox form = new HBox(10, typeField, targetField, addButton);
+        form.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(typeField, Priority.ALWAYS);
+        createCard.getChildren().addAll(createEyebrow, createTitle, createHint, form);
 
-        Button addButton = primaryButton("+  Add Goal");
-        Button refreshButton = secondaryButton("↻  Refresh Progress");
-        Label status = new Label("Add a goal to get started.");
+        Label status = new Label("Your progress is based on recorded Twitch activity.");
         status.setTextFill(Color.web(MUTED));
+        status.setWrapText(true);
+        Button refreshButton = secondaryButton("↻  Refresh Progress");
+        Button deleteButton = secondaryButton("Delete Selected");
+        HBox actionBar = new HBox(10, refreshButton, deleteButton, status);
+        actionBar.setAlignment(Pos.CENTER_LEFT);
+        actionBar.setPadding(new Insets(2, 0, 2, 0));
+        HBox.setHgrow(status, Priority.ALWAYS);
 
         TableView<GoalEntry> table = new TableView<>();
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
-        table.setPlaceholder(new Label("No goals yet. Add your first goal above."));
-        table.setFixedCellSize(48);
-        table.setStyle("-fx-background-color: " + CARD + "; -fx-control-inner-background: " + CARD + "; -fx-background-radius: 12; -fx-border-color: #292938;");
+        table.setPlaceholder(new Label("No goals yet — add your first milestone above."));
+        table.setFixedCellSize(66);
+        table.setPrefHeight(330);
+        table.setMinHeight(220);
+        table.setItems(rows);
+        table.setStyle("-fx-background-color: " + CARD + "; -fx-control-inner-background: " + CARD + "; -fx-background-radius: 12; -fx-border-color: #292938; -fx-border-radius: 12; -fx-table-cell-border-color: #282837;");
 
-        TableColumn<GoalEntry, String> goalColumn = new TableColumn<>("Goal");
+        TableColumn<GoalEntry, String> goalColumn = new TableColumn<>("GOAL METRIC");
         goalColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(data.getValue().type()));
-        TableColumn<GoalEntry, String> targetColumn = new TableColumn<>("Target");
+        goalColumn.setMinWidth(190);
+        goalColumn.setCellFactory(col -> new TableCell<>() {
+            @Override protected void updateItem(String value, boolean empty) {
+                super.updateItem(value, empty);
+                if (empty || value == null) { setText(null); setGraphic(null); }
+                else {
+                    Label name = new Label(value);
+                    name.setTextFill(Color.web(TEXT));
+                    name.setFont(Font.font("Arial", FontWeight.BOLD, 13));
+                    setText(null); setGraphic(name);
+                }
+            }
+        });
+
+        TableColumn<GoalEntry, String> targetColumn = new TableColumn<>("TARGET");
         targetColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(formatGoalNumber(data.getValue().target(), data.getValue().type())));
-        TableColumn<GoalEntry, String> currentColumn = new TableColumn<>("Current");
+        targetColumn.setMinWidth(100);
+        TableColumn<GoalEntry, String> currentColumn = new TableColumn<>("CURRENT");
         currentColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(data.getValue().currentText()));
-        TableColumn<GoalEntry, String> progressColumn = new TableColumn<>("Progress");
+        currentColumn.setMinWidth(110);
+
+        TableColumn<GoalEntry, String> progressColumn = new TableColumn<>("PROGRESS TO TARGET");
         progressColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(data.getValue().progressText()));
+        progressColumn.setMinWidth(220);
+        progressColumn.setCellFactory(col -> new TableCell<>() {
+            private final ProgressBar bar = new ProgressBar(0);
+            private final Label percent = new Label("—");
+            private final HBox cell = new HBox(10, bar, percent);
+            {
+                bar.setPrefWidth(150);
+                bar.setMinWidth(90);
+                bar.setMaxWidth(Double.MAX_VALUE);
+                bar.setStyle("-fx-accent: #9561ff;");
+                percent.setTextFill(Color.web(TEXT));
+                percent.setFont(Font.font("Arial", FontWeight.BOLD, 12));
+                cell.setAlignment(Pos.CENTER_LEFT);
+                HBox.setHgrow(bar, Priority.ALWAYS);
+            }
+            @Override protected void updateItem(String value, boolean empty) {
+                super.updateItem(value, empty);
+                if (empty || value == null || value.isBlank() || value.equals("—") || value.equals("Waiting for data")) {
+                    setGraphic(null);
+                    setText(empty ? null : "Waiting for data");
+                    if (!empty) setStyle("-fx-text-fill: " + MUTED + ";");
+                } else {
+                    try {
+                        double amount = Double.parseDouble(value.replace("%", ""));
+                        bar.setProgress(Math.max(0, Math.min(1, amount / 100.0)));
+                        percent.setText(value);
+                        setText(null);
+                        setGraphic(cell);
+                        setStyle("");
+                    } catch (Exception ex) {
+                        setGraphic(null);
+                        setText(value);
+                    }
+                }
+            }
+        });
         table.getColumns().addAll(goalColumn, targetColumn, currentColumn, progressColumn);
 
-        javafx.collections.ObservableList<GoalEntry> rows = javafx.collections.FXCollections.observableArrayList(loadGoalEntries());
-        table.setItems(rows);
-        Button deleteButton = secondaryButton("Delete Selected");
+        Runnable updateSummary = () -> {
+            int reached = 0;
+            int active = 0;
+            for (GoalEntry goal : rows) {
+                String value = goal.progressText();
+                if (value != null && value.endsWith("%")) {
+                    try { if (Double.parseDouble(value.replace("%", "")) >= 100) reached++; else active++; }
+                    catch (Exception ignored) { active++; }
+                } else active++;
+            }
+            totalValue.setText(String.valueOf(rows.size()));
+            completedValue.setText(String.valueOf(reached));
+            activeValue.setText(String.valueOf(active));
+        };
+        rows.addListener((javafx.collections.ListChangeListener<GoalEntry>) change -> updateSummary.run());
+        updateSummary.run();
+
         addButton.setOnAction(e -> {
             String type = typeField.getValue();
             if (type == null || type.isBlank()) {
@@ -2724,7 +2974,7 @@ public class Main extends Application {
             if (saveGoalEntries(rows)) {
                 typeField.setValue(null);
                 targetField.clear();
-                status.setText("Goal saved. Refresh progress to compare it with your Twitch data.");
+                status.setText("Goal saved. Refresh to load your latest progress.");
                 status.setTextFill(Color.web("#8ee6bd"));
             } else {
                 rows.remove(rows.size() - 1);
@@ -2751,14 +3001,38 @@ public class Main extends Application {
         });
         refreshButton.setOnAction(e -> refreshGoalProgress(rows, status, refreshButton));
 
-        HBox form = new HBox(10, typeField, targetField, addButton);
-        form.setAlignment(Pos.CENTER_LEFT);
-        HBox actions = new HBox(10, refreshButton, deleteButton, status);
-        actions.setAlignment(Pos.CENTER_LEFT);
-        panel.getChildren().addAll(intro, form, actions, table,
-                infoCard("How progress is calculated", "Followers use your latest Twitch follower snapshot. Average viewers uses your tracked streams only. Chat messages per minute uses recorded chat-minute buckets. Streams this week counts tracked streams that started in the last seven days. Imported VODs are not counted as tracked streams."));
+        VBox tableCard = new VBox(12);
+        tableCard.setPadding(new Insets(18));
+        tableCard.setStyle("-fx-background-color: " + CARD + "; -fx-background-radius: 14; -fx-border-color: #292938; -fx-border-radius: 14;");
+        Label tableEyebrow = new Label("YOUR GOAL TRACKER");
+        tableEyebrow.setTextFill(Color.web(PURPLE));
+        tableEyebrow.setFont(Font.font("Arial", FontWeight.BOLD, 10));
+        Label tableTitle = new Label("Milestones and progress");
+        tableTitle.setTextFill(Color.web(TEXT));
+        tableTitle.setFont(Font.font("Arial", FontWeight.BOLD, 17));
+        Label tableHint = new Label("Select a row to remove a goal. Refresh progress to compare targets with your latest saved Twitch metrics.");
+        tableHint.setTextFill(Color.web(MUTED));
+        tableHint.setWrapText(true);
+        tableCard.getChildren().addAll(tableEyebrow, tableTitle, tableHint, actionBar, table);
+
+        VBox explanation = infoCard("How your progress is calculated",
+                "Followers use your latest saved Twitch follower snapshot. Average viewers uses tracked streams with viewer samples. Chat messages per minute uses recorded chat-minute buckets. Streams this week counts tracked streams that started in the last seven days. Imported VODs are not counted as tracked streams.");
+        explanation.setMaxWidth(Double.MAX_VALUE);
+        panel.getChildren().addAll(intro, summary, createCard, tableCard, explanation);
         content.getChildren().add(panel);
         if (!rows.isEmpty()) refreshGoalProgress(rows, status, refreshButton);
+    }
+
+    private VBox goalSummaryCard(String eyebrow, Label value, Label caption, String accent) {
+        VBox card = new VBox(8);
+        card.setPadding(new Insets(16));
+        card.setMinHeight(104);
+        card.setStyle("-fx-background-color: #191925; -fx-background-radius: 12; -fx-border-color: #302d40; -fx-border-radius: 12; -fx-border-width: 1 1 1 3; -fx-border-insets: 0; -fx-border-color: " + accent + ";");
+        Label top = new Label(eyebrow);
+        top.setTextFill(Color.web(MUTED));
+        top.setFont(Font.font("Arial", FontWeight.BOLD, 10));
+        card.getChildren().addAll(top, value, caption);
+        return card;
     }
 
     private void refreshGoalProgress(javafx.collections.ObservableList<GoalEntry> rows, Label status, Button refreshButton) {

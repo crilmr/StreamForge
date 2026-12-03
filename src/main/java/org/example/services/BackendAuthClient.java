@@ -386,76 +386,77 @@ public class BackendAuthClient {
         }
 
         try {
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(BASE_URL + "/api/twitch/history"))
-                    .timeout(Duration.ofSeconds(20))
-                    .header("Authorization", "Bearer " + sessionToken)
-                    .GET()
-                    .build();
+            List<StreamHistoryRecord> allRecords = new ArrayList<>();
+            int pageSize = 500;
+            int offset = 0;
 
-            HttpResponse<String> response = httpClient.send(
-                    request, HttpResponse.BodyHandlers.ofString()
-            );
+            while (true) {
+                URI uri = URI.create(BASE_URL + "/api/twitch/history?limit="
+                        + pageSize + "&offset=" + offset);
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(uri)
+                        .timeout(Duration.ofSeconds(30))
+                        .header("Authorization", "Bearer " + sessionToken)
+                        .GET()
+                        .build();
 
-            if (response.statusCode() != 200) {
-                String message = "Unable to retrieve stream history (HTTP "
-                        + response.statusCode() + ").";
-                try {
-                    JsonNode errorJson = objectMapper.readTree(response.body());
-                    message = errorJson.path("message").asText(message);
-                } catch (Exception ignored) {
-                    // Keep the HTTP status message if the response isn't JSON.
+                HttpResponse<String> response = httpClient.send(
+                        request, HttpResponse.BodyHandlers.ofString());
+
+                if (response.statusCode() != 200) {
+                    return StreamHistoryResult.failure(
+                            "Unable to retrieve stream history (HTTP "
+                                    + response.statusCode() + ").");
                 }
-                return StreamHistoryResult.failure(message);
+
+                JsonNode root = response.body().isBlank()
+                        ? objectMapper.createArrayNode()
+                        : objectMapper.readTree(response.body());
+
+                JsonNode recordsNode = root;
+                if (root.isObject()) {
+                    if (root.has("streams")) recordsNode = root.path("streams");
+                    else if (root.has("items")) recordsNode = root.path("items");
+                    else if (root.has("content")) recordsNode = root.path("content");
+                    else if (root.has("records")) recordsNode = root.path("records");
+                }
+
+                if (!recordsNode.isArray()) {
+                    return StreamHistoryResult.failure(
+                            "The stream-history response had an unexpected format.");
+                }
+
+                int received = 0;
+                for (JsonNode node : recordsNode) {
+                    allRecords.add(new StreamHistoryRecord(
+                            node.path("twitchStreamId").asText(node.path("twitch_stream_id").asText("")),
+                            node.path("streamTitle").asText(node.path("stream_title").asText("")),
+                            node.path("gameName").asText(node.path("game_name").asText("")),
+                            node.path("startedAt").asText(node.path("started_at").asText("")),
+                            node.path("endedAt").asText(node.path("ended_at").asText("")),
+                            node.path("durationSeconds").asLong(node.path("duration_seconds").asLong(0)),
+                            node.path("peakViewers").asInt(node.path("peak_viewers").asInt(0)),
+                            node.path("averageViewers").asInt(node.path("average_viewers").asInt(0)),
+                            node.path("viewerSamples").asInt(node.path("viewer_samples").asInt(0)),
+                            node.path("recordedAt").asText(node.path("recorded_at").asText("")),
+                            node.path("videoId").asText(node.path("video_id").asText("")),
+                            node.path("videoViews").isNull() ? null : node.path("videoViews").asInt(),
+                            node.path("streamSource").asText(node.path("stream_source").asText("tracked"))
+                    ));
+                    received++;
+                }
+
+                if (received < pageSize) break;
+                offset += received;
             }
 
-            JsonNode root = response.body().isBlank()
-                    ? objectMapper.createArrayNode()
-                    : objectMapper.readTree(response.body());
-
-            JsonNode recordsNode = root;
-            if (root.isObject()) {
-                if (root.has("streams")) recordsNode = root.path("streams");
-                else if (root.has("items")) recordsNode = root.path("items");
-                else if (root.has("content")) recordsNode = root.path("content");
-                else if (root.has("records")) recordsNode = root.path("records");
-            }
-
-            if (!recordsNode.isArray()) {
-                return StreamHistoryResult.failure(
-                        "The stream-history response had an unexpected format."
-                );
-            }
-
-            List<StreamHistoryRecord> records = new ArrayList<>();
-            for (JsonNode node : recordsNode) {
-                records.add(new StreamHistoryRecord(
-                        node.path("twitchStreamId").asText(node.path("twitch_stream_id").asText("")),
-                        node.path("streamTitle").asText(node.path("stream_title").asText("")),
-                        node.path("gameName").asText(node.path("game_name").asText("")),
-                        node.path("startedAt").asText(node.path("started_at").asText("")),
-                        node.path("endedAt").asText(node.path("ended_at").asText("")),
-                        node.path("durationSeconds").asLong(node.path("duration_seconds").asLong(0)),
-                        node.path("peakViewers").asInt(node.path("peak_viewers").asInt(0)),
-                        node.path("averageViewers").asInt(node.path("average_viewers").asInt(0)),
-                        node.path("viewerSamples").asInt(node.path("viewer_samples").asInt(0)),
-                        node.path("recordedAt").asText(node.path("recorded_at").asText("")),
-                        node.path("videoId").asText(node.path("video_id").asText("")),
-                        node.path("videoViews").isNull() ? null : node.path("videoViews").asInt(),
-                        node.path("streamSource").asText(node.path("stream_source").asText("tracked"))
-                ));
-            }
-
-            return new StreamHistoryResult(true, records, "Stream history retrieved.");
-
+            return new StreamHistoryResult(true, allRecords,
+                    "Retrieved all " + allRecords.size() + " saved stream records.");
         } catch (Exception e) {
             return StreamHistoryResult.failure(
-                    "Could not retrieve stream history. Make sure the backend is running."
-            );
+                    "Could not retrieve all stream history. Make sure the backend is running.");
         }
     }
-
-    
 
     // ------------------------- VIEWER SNAPSHOTS -------------------------
 
@@ -463,57 +464,63 @@ public class BackendAuthClient {
         if (sessionToken == null || sessionToken.isBlank()) {
             return ViewerSnapshotResult.failure("Your StreamForge session is missing.");
         }
+
         try {
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(BASE_URL + "/api/twitch/viewer-snapshots?limit=5000"))
-                    .timeout(Duration.ofSeconds(20))
-                    .header("Authorization", "Bearer " + sessionToken)
-                    .GET()
-                    .build();
+            List<ViewerSnapshotRecord> allSnapshots = new ArrayList<>();
+            int pageSize = 500;
+            int offset = 0;
 
-            HttpResponse<String> response = httpClient.send(
-                    request, HttpResponse.BodyHandlers.ofString()
-            );
-            if (response.statusCode() != 200) {
-                String message = "Unable to retrieve viewer snapshots (HTTP "
-                        + response.statusCode() + ").";
-                try {
-                    JsonNode error = objectMapper.readTree(response.body());
-                    message = error.isTextual() ? error.asText()
-                            : error.path("message").asText(message);
-                } catch (Exception ignored) {
-                    if (response.body() != null && !response.body().isBlank()) {
-                        message = response.body();
-                    }
+            while (true) {
+                URI uri = URI.create(BASE_URL + "/api/twitch/viewer-snapshots?limit="
+                        + pageSize + "&offset=" + offset);
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(uri)
+                        .timeout(Duration.ofSeconds(30))
+                        .header("Authorization", "Bearer " + sessionToken)
+                        .GET()
+                        .build();
+
+                HttpResponse<String> response = httpClient.send(
+                        request, HttpResponse.BodyHandlers.ofString());
+
+                if (response.statusCode() != 200) {
+                    return ViewerSnapshotResult.failure(
+                            "Unable to retrieve viewer snapshots (HTTP "
+                                    + response.statusCode() + ").");
                 }
-                return ViewerSnapshotResult.failure(message);
+
+                JsonNode root = response.body().isBlank()
+                        ? objectMapper.createArrayNode()
+                        : objectMapper.readTree(response.body());
+
+                if (!root.isArray()) {
+                    return ViewerSnapshotResult.failure(
+                            "The viewer-snapshot response had an unexpected format.");
+                }
+
+                int received = 0;
+                for (JsonNode node : root) {
+                    allSnapshots.add(new ViewerSnapshotRecord(
+                            node.path("twitchStreamId").asText(""),
+                            node.path("viewerCount").asInt(),
+                            node.path("capturedAt").asText(""),
+                            node.path("streamTitle").asText(""),
+                            node.path("gameName").asText("")
+                    ));
+                    received++;
+                }
+
+                if (received < pageSize) break;
+                offset += received;
             }
 
-            JsonNode root = response.body().isBlank()
-                    ? objectMapper.createArrayNode()
-                    : objectMapper.readTree(response.body());
-            if (!root.isArray()) {
-                return ViewerSnapshotResult.failure(
-                        "The viewer-snapshot response had an unexpected format.");
-            }
-
-            List<ViewerSnapshotRecord> snapshots = new ArrayList<>();
-            for (JsonNode node : root) {
-                snapshots.add(new ViewerSnapshotRecord(
-                        node.path("twitchStreamId").asText(""),
-                        node.path("viewerCount").asInt(),
-                        node.path("capturedAt").asText(""),
-                        node.path("streamTitle").asText(""),
-                        node.path("gameName").asText("")
-                ));
-            }
-            return new ViewerSnapshotResult(true, snapshots, "Viewer snapshots retrieved.");
+            return new ViewerSnapshotResult(true, allSnapshots,
+                    "Retrieved all " + allSnapshots.size() + " saved viewer snapshots.");
         } catch (Exception e) {
             return ViewerSnapshotResult.failure(
-                    "Could not retrieve viewer snapshots. Make sure the backend is running.");
+                    "Could not retrieve all viewer snapshots. Make sure the backend is running.");
         }
     }
-
 
     // ------------------------- CHAT ACTIVITY -------------------------
 

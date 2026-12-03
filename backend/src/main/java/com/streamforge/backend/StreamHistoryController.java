@@ -28,7 +28,8 @@ public class StreamHistoryController {
     @GetMapping("/api/twitch/history")
     public ResponseEntity<?> getStreamHistory(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestParam(defaultValue = "50") int limit) {
+            @RequestParam(defaultValue = "500") int limit,
+            @RequestParam(defaultValue = "0") int offset) {
 
         String sessionToken = extractToken(authorization);
         if (sessionToken == null) {
@@ -42,7 +43,8 @@ public class StreamHistoryController {
                     .body("Your StreamForge session is invalid or expired.");
         }
 
-        int safeLimit = Math.max(1, Math.min(limit, 200));
+        int safeLimit = Math.max(1, Math.min(limit, 1000));
+        int safeOffset = Math.max(0, offset);
 
         List<StreamHistoryResponse> history = jdbcTemplate.query(
                 """
@@ -52,8 +54,8 @@ public class StreamHistoryController {
                        video_id, video_views, duration_seconds_override, stream_source
                 FROM twitch_stream_history
                 WHERE user_id = ?
-                ORDER BY started_at DESC NULLS LAST, recorded_at DESC
-                LIMIT ?
+                ORDER BY started_at DESC NULLS LAST, recorded_at DESC, id DESC
+                LIMIT ? OFFSET ?
                 """,
                 (rs, rowNum) -> {
                     Timestamp startedTimestamp = rs.getTimestamp("started_at");
@@ -71,9 +73,6 @@ public class StreamHistoryController {
                     String source = rs.getString("stream_source");
                     int samplesStored = rs.getInt("viewer_samples");
 
-                    // Imported VODs do not have historical live-viewer analytics unless
-                    // StreamForge actually recorded those samples. Do not expose placeholder
-                    // database zeros as if they were real measurements.
                     boolean analyticsRecorded = "tracked".equalsIgnoreCase(source)
                             && samplesStored > 0;
 
@@ -100,7 +99,7 @@ public class StreamHistoryController {
                             analyticsRecorded
                     );
                 },
-                userId.get(), safeLimit
+                userId.get(), safeLimit, safeOffset
         );
 
         return ResponseEntity.ok(history);
