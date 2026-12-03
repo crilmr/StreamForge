@@ -14,6 +14,7 @@ import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.stage.Stage;
+import javafx.stage.FileChooser;
 
 import org.example.models.User;
 import org.example.services.BackendAuthClient;
@@ -24,6 +25,11 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.List;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 public class Main extends Application {
 
@@ -533,61 +539,85 @@ public class Main extends Application {
 
         HBox metrics = new HBox(14);
         metrics.getChildren().addAll(
-                metricCard("Average Viewers", "--", "Connect a platform"),
-                metricCard("New Followers", "--", "Connect a platform"),
-                metricCard("Content Views", "--", "Connect a platform"),
-                metricCard("Engagement Score", "--", "Awaiting data")
+                metricCard("Average Viewers", "Loading...", "Tracked streams"),
+                metricCard("Current Followers", "Loading...", "Latest Twitch snapshot"),
+                metricCard("VOD Views", "Loading...", "Imported Twitch broadcasts"),
+                metricCard("Tracked Streams", "Loading...", "Streams monitored by StreamForge")
         );
+        loadDashboardMetrics(metrics);
 
-        VBox chartContainer = new VBox(14);
-        chartContainer.setPadding(new Insets(20));
+        VBox chartContainer = new VBox(16);
+        chartContainer.setPadding(new Insets(22));
         chartContainer.setStyle(
                 "-fx-background-color: " + CARD + ";" +
-                        "-fx-background-radius: 14; -fx-border-color: #272735;" +
-                        "-fx-border-radius: 14;"
+                        "-fx-background-radius: 16; -fx-border-color: #292938;" +
+                        "-fx-border-radius: 16;"
         );
 
-        Label chartHeading = new Label("PERFORMANCE OVERVIEW");
+        HBox chartHeader = new HBox(12);
+        chartHeader.setAlignment(Pos.CENTER_LEFT);
+        VBox chartHeadingBox = new VBox(5);
+        Label chartHeading = new Label("AUDIENCE PERFORMANCE");
         chartHeading.setTextFill(Color.web(PURPLE));
         chartHeading.setFont(Font.font("Arial", FontWeight.BOLD, 11));
-
-        Label chartTitle = new Label("Audience performance preview");
+        Label chartTitle = new Label("Your viewer trend");
         chartTitle.setTextFill(Color.web(TEXT));
-        chartTitle.setFont(Font.font("Arial", FontWeight.BOLD, 17));
+        chartTitle.setFont(Font.font("Arial", FontWeight.BOLD, 20));
+        Label chartSubtitle = new Label("See how your audience changes as each stream progresses. Hover over a point for details.");
+        chartSubtitle.setTextFill(Color.web(MUTED));
+        chartSubtitle.setFont(Font.font(11));
+        chartHeadingBox.getChildren().addAll(chartHeading, chartTitle, chartSubtitle);
+        Region chartHeaderSpacer = new Region();
+        HBox.setHgrow(chartHeaderSpacer, Priority.ALWAYS);
+        Label chartSource = new Label("LIVE DATA HISTORY");
+        chartSource.setStyle("-fx-background-color: #211a32; -fx-text-fill: #b99aff; -fx-background-radius: 20; -fx-padding: 7 11; -fx-font-size: 10px; -fx-font-weight: bold;");
+        ComboBox<String> streamChartSelector = new ComboBox<>();
+        streamChartSelector.setPromptText("All streams");
+        streamChartSelector.setValue("All streams");
+        streamChartSelector.setMinWidth(220);
+        streamChartSelector.setStyle("-fx-background-color: #20202d; -fx-text-fill: " + TEXT + "; -fx-font-size: 11px;");
+        chartHeader.getChildren().addAll(chartHeadingBox, chartHeaderSpacer, streamChartSelector, chartSource);
 
-        NumberAxis xAxis = new NumberAxis();
-        NumberAxis yAxis = new NumberAxis();
-        xAxis.setLabel("Time");
-        yAxis.setLabel("Performance");
-        xAxis.setTickLabelFill(Color.web(MUTED));
-        yAxis.setTickLabelFill(Color.web(MUTED));
-
-        LineChart<Number, Number> chart = new LineChart<>(xAxis, yAxis);
-        chart.setTitle("");
-        chart.setLegendVisible(false);
-        chart.setAnimated(false);
-        chart.setCreateSymbols(true);
-        chart.setPrefHeight(300);
-        chart.setStyle("-fx-background-color: transparent;");
-
-        XYChart.Series<Number, Number> series = new XYChart.Series<>();
-        series.setName("Sample preview data");
-        series.getData().add(new XYChart.Data<>(1, 5));
-        series.getData().add(new XYChart.Data<>(2, 9));
-        series.getData().add(new XYChart.Data<>(3, 8));
-        series.getData().add(new XYChart.Data<>(4, 14));
-        series.getData().add(new XYChart.Data<>(5, 18));
-        series.getData().add(new XYChart.Data<>(6, 16));
-        series.getData().add(new XYChart.Data<>(7, 23));
-        series.getData().add(new XYChart.Data<>(8, 27));
-        chart.getData().add(series);
-
-        Label sampleNotice = new Label(
-                "Preview chart only — connect a creator platform to display your actual analytics."
+        HBox audienceStats = new HBox(12);
+        audienceStats.getChildren().addAll(
+                metricCard("Latest Viewers", "Loading...", "Most recent recorded reading"),
+                metricCard("Peak Recorded", "Loading...", "Highest sampled audience"),
+                metricCard("Average Reading", "Loading...", "Across saved viewer samples"),
+                metricCard("Data Points", "Loading...", "Recorded viewer snapshots")
         );
-        sampleNotice.setTextFill(Color.web(MUTED));
-        sampleNotice.setFont(Font.font(11));
-        chartContainer.getChildren().addAll(chartHeading, chartTitle, chart, sampleNotice);
+        audienceStats.setFillHeight(true);
+
+        NumberAxis dashboardTimeAxis = new NumberAxis();
+        NumberAxis dashboardViewerAxis = new NumberAxis();
+        dashboardTimeAxis.setLabel("Minutes since stream started");
+        dashboardViewerAxis.setLabel("Concurrent viewers");
+        dashboardTimeAxis.setTickLabelFill(Color.web(MUTED));
+        dashboardViewerAxis.setTickLabelFill(Color.web(MUTED));
+        dashboardViewerAxis.setForceZeroInRange(true);
+        LineChart<Number, Number> dashboardChart = new LineChart<>(dashboardTimeAxis, dashboardViewerAxis);
+        dashboardChart.setTitle("");
+        dashboardChart.setLegendVisible(true);
+        dashboardChart.setAnimated(false);
+        dashboardChart.setCreateSymbols(true);
+        dashboardChart.setAlternativeRowFillVisible(false);
+        dashboardChart.setPrefHeight(390);
+        dashboardChart.setMinHeight(350);
+        dashboardChart.setStyle("-fx-background-color: transparent;");
+
+        VBox streamBreakdown = new VBox(9);
+        Label breakdownTitle = new Label("STREAM-BY-STREAM BREAKDOWN");
+        breakdownTitle.setTextFill(Color.web(PURPLE));
+        breakdownTitle.setFont(Font.font("Arial", FontWeight.BOLD, 11));
+        Label breakdownHint = new Label("Compare the recorded audience for each stream below the chart.");
+        breakdownHint.setTextFill(Color.web(MUTED));
+        breakdownHint.setFont(Font.font(11));
+        streamBreakdown.getChildren().addAll(breakdownTitle, breakdownHint);
+
+        Label chartStatus = new Label("Loading your actual Twitch viewer history...");
+        chartStatus.setTextFill(Color.web(MUTED));
+        chartStatus.setFont(Font.font(11));
+        chartContainer.getChildren().addAll(chartHeader, audienceStats, dashboardChart, streamBreakdown, chartStatus);
+        loadDashboardViewerChart(audienceStats, dashboardChart, streamBreakdown, chartStatus, streamChartSelector);
 
         VBox activity = new VBox(10);
         activity.setPadding(new Insets(18));
@@ -615,6 +645,331 @@ public class Main extends Application {
 
         primaryStage.setScene(new Scene(root, 1440, 900));
         primaryStage.setTitle("StreamForge | Creator Dashboard");
+    }
+
+    private void loadDashboardViewerChart(HBox stats, LineChart<Number, Number> chart,
+                                          VBox streamBreakdown, Label status,
+                                          ComboBox<String> streamSelector) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            stats.getChildren().setAll(
+                    metricCard("Latest Viewers", "—", "Sign in to load viewer history"),
+                    metricCard("Peak Recorded", "—", "Sign in to load viewer history"),
+                    metricCard("Average Reading", "—", "Sign in to load viewer history"),
+                    metricCard("Data Points", "—", "Sign in to load viewer history")
+            );
+            streamBreakdown.getChildren().setAll(new Label("Sign in to see your stream-by-stream breakdown."));
+            status.setText("Sign in and connect Twitch to see your recorded audience trend.");
+            return;
+        }
+
+        status.setText("Loading every tracked stream with saved viewer readings...");
+        Thread worker = new Thread(() -> {
+            BackendAuthClient.StreamHistoryResult history = backendAuthClient.getStreamHistory(sessionToken);
+            BackendAuthClient.ViewerSnapshotResult snapshotResult = backendAuthClient.getViewerSnapshots(sessionToken);
+            Platform.runLater(() -> {
+                chart.getData().clear();
+                streamBreakdown.getChildren().removeIf(node -> node != streamBreakdown.getChildren().get(0)
+                        && node != streamBreakdown.getChildren().get(1));
+
+                if (history == null || !history.successful()) {
+                    status.setText(history == null ? "Stream history could not be loaded." : history.message());
+                    return;
+                }
+                if (snapshotResult == null || !snapshotResult.successful()) {
+                    status.setText(snapshotResult == null ? "Viewer history could not be loaded." : snapshotResult.message());
+                    return;
+                }
+
+                // Stream history is metadata only. Viewer snapshots are the source of truth
+                // for which streams have recorded audience data. Do not require the history
+                // record's viewerSamples count to be populated before showing real snapshots.
+                java.util.Map<String, BackendAuthClient.StreamHistoryRecord> streamDetails =
+                        history.records().stream()
+                                .filter(r -> r.twitchStreamId() != null && !r.twitchStreamId().isBlank())
+                                .collect(java.util.stream.Collectors.toMap(
+                                        BackendAuthClient.StreamHistoryRecord::twitchStreamId,
+                                        r -> r,
+                                        (first, later) -> later,
+                                        java.util.LinkedHashMap::new));
+
+                List<BackendAuthClient.ViewerSnapshotRecord> readings = snapshotResult.snapshots().stream()
+                        .filter(r -> r.twitchStreamId() != null && !r.twitchStreamId().isBlank())
+                        .filter(r -> r.capturedAt() != null && !r.capturedAt().isBlank())
+                        .sorted(java.util.Comparator.comparing(BackendAuthClient.ViewerSnapshotRecord::capturedAt))
+                        .toList();
+
+                if (readings.isEmpty()) {
+                    stats.getChildren().setAll(
+                            metricCard("Latest Viewers", "—", "No readings recorded yet"),
+                            metricCard("Peak Recorded", "—", "No readings recorded yet"),
+                            metricCard("Average Reading", "—", "No readings recorded yet"),
+                            metricCard("Data Points", "0", "No viewer snapshots saved")
+                    );
+                    status.setText("No viewer readings yet. Keep StreamForge running during your next live stream to build this chart.");
+                    streamBreakdown.getChildren().add(new Label("No tracked streams have viewer readings yet."));
+                    return;
+                }
+
+                BackendAuthClient.ViewerSnapshotRecord latest = readings.get(readings.size() - 1);
+                int peak = readings.stream().mapToInt(BackendAuthClient.ViewerSnapshotRecord::viewerCount).max().orElse(0);
+                double average = readings.stream().mapToInt(BackendAuthClient.ViewerSnapshotRecord::viewerCount).average().orElse(0);
+                stats.getChildren().setAll(
+                        metricCard("Latest Viewers", String.valueOf(latest.viewerCount()), "Most recent recorded reading"),
+                        metricCard("Peak Recorded", String.valueOf(peak), "Highest sampled audience"),
+                        metricCard("Average Reading", String.format(Locale.US, "%.1f", average), "Across saved viewer samples"),
+                        metricCard("Data Points", String.format(Locale.US, "%,d", readings.size()), "Recorded viewer snapshots")
+                );
+
+                // Compare streams by elapsed time, so the chart reads like a normal audience timeline.
+                // Each stream starts at minute zero and keeps its own clearly named series.
+                java.util.Map<String, List<BackendAuthClient.ViewerSnapshotRecord>> byStream = readings.stream()
+                        .collect(java.util.stream.Collectors.groupingBy(
+                                BackendAuthClient.ViewerSnapshotRecord::twitchStreamId,
+                                java.util.TreeMap::new, java.util.stream.Collectors.toList()));
+
+                List<java.util.Map.Entry<String, List<BackendAuthClient.ViewerSnapshotRecord>>> orderedStreams =
+                        byStream.entrySet().stream()
+                                .sorted((a, b) -> b.getValue().get(b.getValue().size() - 1).capturedAt()
+                                        .compareTo(a.getValue().get(a.getValue().size() - 1).capturedAt()))
+                                .toList();
+
+                int maximumViewers = 0;
+                double maximumMinutes = 0;
+                java.util.Map<String, XYChart.Series<Number, Number>> seriesByStream = new java.util.LinkedHashMap<>();
+                java.util.Map<String, List<BackendAuthClient.ViewerSnapshotRecord>> readingsByStream = new java.util.LinkedHashMap<>();
+                for (var entry : orderedStreams) {
+                    String streamId = entry.getKey();
+                    List<BackendAuthClient.ViewerSnapshotRecord> streamReadings = entry.getValue();
+                    BackendAuthClient.StreamHistoryRecord details = streamDetails.get(streamId);
+                    BackendAuthClient.ViewerSnapshotRecord first = streamReadings.get(0);
+
+                    String streamTitle = safeText(details == null ? null : details.streamTitle(),
+                            safeText(first.streamTitle(), "Untitled stream"));
+                    String gameName = safeText(details == null ? null : details.gameName(),
+                            safeText(first.gameName(), "Unknown game"));
+
+                    String streamDate;
+                    Instant streamStart;
+                    try {
+                        String startValue = details == null ? null : details.startedAt();
+                        streamStart = (startValue == null || startValue.isBlank())
+                                ? Instant.parse(first.capturedAt())
+                                : Instant.parse(startValue);
+                        streamDate = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+                                .withZone(ZoneId.of("America/New_York"))
+                                .format(streamStart);
+                    } catch (Exception ignored) {
+                        streamStart = Instant.parse(first.capturedAt());
+                        streamDate = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+                                .withZone(ZoneId.of("America/New_York"))
+                                .format(streamStart);
+                    }
+
+                    XYChart.Series<Number, Number> series = new XYChart.Series<>();
+                    series.setName(streamTitle + " — " + gameName + " — " + streamDate);
+                    readingsByStream.put(series.getName(), streamReadings);
+                    int streamPeak = streamReadings.stream()
+                            .mapToInt(BackendAuthClient.ViewerSnapshotRecord::viewerCount).max().orElse(0);
+                    double streamAverage = streamReadings.stream()
+                            .mapToInt(BackendAuthClient.ViewerSnapshotRecord::viewerCount).average().orElse(0);
+                    int streamLatest = streamReadings.get(streamReadings.size() - 1).viewerCount();
+
+                    HBox breakdownRow = new HBox(14);
+                    breakdownRow.setAlignment(Pos.CENTER_LEFT);
+                    breakdownRow.setPadding(new Insets(12, 14, 12, 14));
+                    breakdownRow.setStyle("-fx-background-color: #10101a; -fx-background-radius: 10; -fx-border-color: #292938; -fx-border-radius: 10;");
+                    VBox streamIdentity = new VBox(4);
+                    Label streamNameLabel = new Label(streamTitle);
+                    streamNameLabel.setTextFill(Color.web(TEXT));
+                    streamNameLabel.setFont(Font.font("Arial", FontWeight.BOLD, 12));
+                    streamNameLabel.setWrapText(true);
+                    Label streamMetaLabel = new Label(gameName + "  ·  " + streamDate);
+                    streamMetaLabel.setTextFill(Color.web(MUTED));
+                    streamMetaLabel.setFont(Font.font(10));
+                    streamIdentity.getChildren().addAll(streamNameLabel, streamMetaLabel);
+                    HBox.setHgrow(streamIdentity, Priority.ALWAYS);
+                    VBox sampleMetric = chartBreakdownMetric("READINGS", String.valueOf(streamReadings.size()));
+                    VBox peakMetric = chartBreakdownMetric("PEAK VIEWERS", String.valueOf(streamPeak));
+                    VBox averageMetric = chartBreakdownMetric("AVG VIEWERS", String.format(Locale.US, "%.1f", streamAverage));
+                    VBox latestMetric = chartBreakdownMetric("LATEST", String.valueOf(streamLatest));
+                    breakdownRow.getChildren().addAll(streamIdentity, sampleMetric, peakMetric, averageMetric, latestMetric);
+                    streamBreakdown.getChildren().add(breakdownRow);
+
+                    for (BackendAuthClient.ViewerSnapshotRecord reading : streamReadings) {
+                        Instant captured;
+                        try {
+                            captured = Instant.parse(reading.capturedAt());
+                        } catch (Exception ignored) {
+                            continue;
+                        }
+
+                        double elapsedMinutes = Math.max(0,
+                                java.time.Duration.between(streamStart, captured).toMillis() / 60000.0);
+                        maximumMinutes = Math.max(maximumMinutes, elapsedMinutes);
+                        maximumViewers = Math.max(maximumViewers, reading.viewerCount());
+
+                        String fullTime = DateTimeFormatter.ofPattern("MMM d, yyyy · h:mm:ss a", Locale.US)
+                                .withZone(ZoneId.of("America/New_York"))
+                                .format(captured) + " ET";
+                        String tip = "Stream: " + streamTitle
+                                + "\\nGame: " + gameName
+                                + "\\nDate/time: " + fullTime
+                                + "\\nTime into stream: " + String.format(Locale.US, "%.1f minutes", elapsedMinutes)
+                                + "\\nViewers: " + reading.viewerCount();
+
+                        XYChart.Data<Number, Number> point =
+                                new XYChart.Data<>(elapsedMinutes, reading.viewerCount());
+                        point.nodeProperty().addListener((obs, oldNode, node) -> {
+                            if (node != null) {
+                                Tooltip tooltip = new Tooltip(tip);
+                                tooltip.setShowDelay(javafx.util.Duration.millis(150));
+                                Tooltip.install(node, tooltip);
+                            }
+                        });
+                        series.getData().add(point);
+                    }
+
+                    if (!series.getData().isEmpty()) {
+                        seriesByStream.put(series.getName(), series);
+                    }
+                }
+
+                // Keep every tracked stream available, while letting the user focus on one stream.
+                streamSelector.getItems().setAll("All streams");
+                streamSelector.getItems().addAll(seriesByStream.keySet());
+                streamSelector.setValue("All streams");
+                chart.getData().setAll(seriesByStream.values());
+                streamSelector.setOnAction(event -> {
+                    String selected = streamSelector.getValue();
+                    if (selected == null || "All streams".equals(selected)) {
+                        chart.getData().setAll(seriesByStream.values());
+                        stats.getChildren().setAll(
+                                metricCard("Latest Viewers", String.valueOf(latest.viewerCount()), "Most recent recorded reading"),
+                                metricCard("Peak Recorded", String.valueOf(peak), "Highest sampled audience"),
+                                metricCard("Average Reading", String.format(Locale.US, "%.1f", average), "Across saved viewer samples"),
+                                metricCard("Data Points", String.format(Locale.US, "%,d", readings.size()), "Recorded viewer snapshots")
+                        );
+                        status.setText("Showing all " + seriesByStream.size() + " tracked streams. Select a stream to focus on its viewer trend.");
+                    } else {
+                        XYChart.Series<Number, Number> selectedSeries = seriesByStream.get(selected);
+                        if (selectedSeries != null) {
+                            chart.getData().setAll(selectedSeries);
+                            List<BackendAuthClient.ViewerSnapshotRecord> selectedReadings = readingsByStream.get(selected);
+                            int selectedPeak = selectedReadings.stream().mapToInt(BackendAuthClient.ViewerSnapshotRecord::viewerCount).max().orElse(0);
+                            double selectedAverage = selectedReadings.stream().mapToInt(BackendAuthClient.ViewerSnapshotRecord::viewerCount).average().orElse(0);
+                            int selectedLatest = selectedReadings.get(selectedReadings.size() - 1).viewerCount();
+                            stats.getChildren().setAll(
+                                    metricCard("Latest Viewers", String.valueOf(selectedLatest), "Selected stream"),
+                                    metricCard("Peak Recorded", String.valueOf(selectedPeak), "Selected stream"),
+                                    metricCard("Average Reading", String.format(Locale.US, "%.1f", selectedAverage), "Selected stream"),
+                                    metricCard("Data Points", String.valueOf(selectedReadings.size()), "Selected stream samples")
+                            );
+                            status.setText("Showing " + selected + ". Hover over a point for its exact capture time and viewer count.");
+                        }
+                    }
+                });
+
+                NumberAxis timeAxis = (NumberAxis) chart.getXAxis();
+                NumberAxis viewerAxis = (NumberAxis) chart.getYAxis();
+                timeAxis.setLowerBound(0);
+                timeAxis.setUpperBound(Math.max(2, Math.ceil(maximumMinutes + 1)));
+                timeAxis.setTickUnit(Math.max(1, Math.ceil(timeAxis.getUpperBound() / 10.0)));
+                timeAxis.setTickLabelFormatter(new javafx.util.converter.NumberStringConverter("0"));
+                timeAxis.setAutoRanging(false);
+
+                viewerAxis.setLowerBound(0);
+                double viewerUpperBound = Math.max(4, Math.ceil(maximumViewers * 1.5));
+                viewerAxis.setUpperBound(viewerUpperBound);
+                viewerAxis.setTickUnit(Math.max(1, Math.ceil(viewerUpperBound / 8.0)));
+                viewerAxis.setTickLabelFormatter(new javafx.util.converter.NumberStringConverter("0"));
+                viewerAxis.setAutoRanging(false);
+
+                String latestTime;
+                try {
+                    latestTime = DateTimeFormatter.ofPattern("MMM d, yyyy · h:mm a", Locale.US)
+                            .withZone(ZoneId.of("America/New_York"))
+                            .format(Instant.parse(latest.capturedAt())) + " ET";
+                } catch (Exception ignored) {
+                    latestTime = latest.capturedAt();
+                }
+                status.setText("Showing all " + seriesByStream.size() + " tracked streams. Use the dropdown to focus on one stream. Latest sample: "
+                        + latestTime + ". Hover over a point for its exact capture time and viewer count.");
+            });
+        }, "dashboard-viewer-chart-loader");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+
+    private VBox chartBreakdownMetric(String heading, String value) {
+        VBox metric = new VBox(3);
+        metric.setAlignment(Pos.CENTER_RIGHT);
+        Label headingLabel = new Label(heading);
+        headingLabel.setTextFill(Color.web(MUTED));
+        headingLabel.setFont(Font.font("Arial", FontWeight.BOLD, 9));
+        Label valueLabel = new Label(value);
+        valueLabel.setTextFill(Color.web(TEXT));
+        valueLabel.setFont(Font.font("Arial", FontWeight.BOLD, 13));
+        metric.getChildren().addAll(headingLabel, valueLabel);
+        metric.setMinWidth(66);
+        return metric;
+    }
+
+    private void loadDashboardMetrics(HBox metrics) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            metrics.getChildren().setAll(
+                    metricCard("Average Viewers", "—", "Sign in to load analytics"),
+                    metricCard("Current Followers", "—", "Sign in to load analytics"),
+                    metricCard("VOD Views", "—", "Sign in to load analytics"),
+                    metricCard("Tracked Streams", "—", "Sign in to load analytics")
+            );
+            return;
+        }
+
+        Thread worker = new Thread(() -> {
+            BackendAuthClient.StreamHistoryResult streams = backendAuthClient.getStreamHistory(sessionToken);
+            BackendAuthClient.FollowerSnapshotResult followers = backendAuthClient.getFollowerSnapshots(sessionToken);
+
+            Platform.runLater(() -> {
+                List<BackendAuthClient.StreamHistoryRecord> tracked =
+                        streams != null && streams.successful()
+                                ? streams.records().stream()
+                                    .filter(r -> "tracked".equalsIgnoreCase(r.streamSource()) && r.viewerSamples() > 0)
+                                    .toList()
+                                : List.of();
+
+                String averageViewers = tracked.isEmpty() ? "—" : String.format(Locale.US, "%.1f",
+                        tracked.stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers)
+                                .average().orElse(0));
+                String trackedCount = streams == null || !streams.successful()
+                        ? "Unavailable" : String.valueOf(tracked.size());
+
+                String followerCount = "—";
+                if (followers != null && followers.successful() && !followers.snapshots().isEmpty()) {
+                    BackendAuthClient.FollowerSnapshotRecord latest = followers.snapshots().stream()
+                            .filter(snapshot -> snapshot.capturedAt() != null && !snapshot.capturedAt().isBlank())
+                            .max(java.util.Comparator.comparing(BackendAuthClient.FollowerSnapshotRecord::capturedAt))
+                            .orElse(null);
+                    if (latest != null) followerCount = String.format(Locale.US, "%,d", latest.followerCount());
+                }
+
+                long vodViews = streams == null || !streams.successful() ? -1
+                        : streams.records().stream()
+                            .filter(r -> r.videoViews() != null)
+                            .mapToLong(r -> Math.max(0, r.videoViews()))
+                            .sum();
+                String viewsText = vodViews < 0 ? "Unavailable" : String.format(Locale.US, "%,d", vodViews);
+
+                metrics.getChildren().setAll(
+                        metricCard("Average Viewers", averageViewers, "Across tracked streams"),
+                        metricCard("Current Followers", followerCount, "Latest recorded Twitch count"),
+                        metricCard("VOD Views", viewsText, "Views across saved Twitch broadcasts"),
+                        metricCard("Tracked Streams", trackedCount, "Streams monitored by StreamForge")
+                );
+            });
+        }, "dashboard-metrics-loader");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private void loadTwitchLiveStatus(Label statusLabel, Label titleLabel, Label gameLabel, Label viewersLabel) {
@@ -672,6 +1027,7 @@ public class Main extends Application {
         Button recommendations = navButton("✧   Recommendations", selectedPage.equals("Recommendations"));
         Button clips = navButton("◇   Clips", selectedPage.equals("Clips"));
         Button schedule = navButton("▢   Schedule", selectedPage.equals("Schedule"));
+        Button goals = navButton("◎   Goals", selectedPage.equals("Goals"));
         Button settings = navButton("⚙   Settings", selectedPage.equals("Settings"));
 
         dashboard.setOnAction(e -> showDashboard(user));
@@ -680,11 +1036,12 @@ public class Main extends Application {
         recommendations.setOnAction(e -> showSection(user, "Recommendations"));
         clips.setOnAction(e -> showSection(user, "Clips"));
         schedule.setOnAction(e -> showSection(user, "Schedule"));
+        goals.setOnAction(e -> showSection(user, "Goals"));
         settings.setOnAction(e -> showSection(user, "Settings"));
 
         navigation.getChildren().addAll(
                 workspace, dashboard, streams, analytics,
-                recommendations, clips, schedule, settings
+                recommendations, clips, schedule, goals, settings
         );
 
         Region sidebarSpacer = new Region();
@@ -738,6 +1095,7 @@ public class Main extends Application {
             case "Recommendations" -> buildRecommendationsPage(content);
             case "Clips" -> buildClipsPage(content);
             case "Schedule" -> buildSchedulePage(content);
+            case "Goals" -> buildGoalsPage(content);
             case "Settings" -> buildSettingsPage(content, user);
             default -> content.getChildren().add(emptyState(
                     "Section not found", "Choose a section from the navigation."
@@ -756,6 +1114,7 @@ public class Main extends Application {
             case "Recommendations" -> "Turn your creator data into practical next steps.";
             case "Clips" -> "Keep track of memorable moments and content worth sharing.";
             case "Schedule" -> "Plan upcoming broadcasts and build a consistent streaming routine.";
+            case "Goals" -> "Set creator goals and track your progress using your recorded Twitch data.";
             case "Settings" -> "Manage your StreamForge account and application preferences.";
             default -> "";
         };
@@ -972,22 +1331,33 @@ public class Main extends Application {
         HBox.setHgrow(viewerChartPanel, Priority.ALWAYS); HBox.setHgrow(gameChartPanel, Priority.ALWAYS);
         HBox.setHgrow(durationChartPanel, Priority.ALWAYS);
         VBox gameRankings = analyticsPanel("BEST PERFORMING GAMES", "Ranked using recorded average viewer counts");
+        VBox engagementPanel = analyticsPanel("STREAM ENGAGEMENT SCORES",
+                "A score from 0–100 using viewer performance and chat activity");
         HBox unavailable = new HBox(14);
-        VBox followerPanel = infoCard("Follower growth", "Follower history is not currently being collected by StreamForge. This panel will populate once follower snapshots are implemented.");
-        VBox chatPanel = infoCard("Chat activity", "Chat message data is not currently being collected. StreamForge will display this chart once chat tracking is implemented.");
-        followerPanel.setMaxWidth(Double.MAX_VALUE); chatPanel.setMaxWidth(Double.MAX_VALUE);
+        VBox followerPanel = analyticsPanel("FOLLOWER GROWTH", "Your Twitch follower count over time");
+        followerPanel.setMaxWidth(Double.MAX_VALUE);
+        VBox chatPanel = analyticsPanel("CHAT ACTIVITY", "Messages received per minute during your tracked Twitch streams");
+        followerPanel.setMaxWidth(Double.MAX_VALUE);
+        chatPanel.setMaxWidth(Double.MAX_VALUE);
         unavailable.getChildren().addAll(followerPanel, chatPanel);
         HBox.setHgrow(followerPanel, Priority.ALWAYS); HBox.setHgrow(chatPanel, Priority.ALWAYS);
 
-        analyticsRoot.getChildren().addAll(filters, status, metricCards, chartsRow, durationChartPanel, gameRankings, unavailable);
+        analyticsRoot.getChildren().addAll(filters, status, metricCards, engagementPanel,
+                chartsRow, durationChartPanel, gameRankings, unavailable);
         content.getChildren().add(analyticsRoot);
 
         apply.setOnAction(e -> refreshAnalyticsView(dateFilter, gameFilter, durationFilter, metricCards,
-                viewerChartPanel, gameChartPanel, durationChartPanel, gameRankings, status));
-        refresh.setOnAction(e -> loadAnalyticsData(dateFilter, gameFilter, durationFilter, metricCards,
-                viewerChartPanel, gameChartPanel, durationChartPanel, gameRankings, status, true));
+                engagementPanel, viewerChartPanel, gameChartPanel, durationChartPanel, gameRankings, status));
+        refresh.setOnAction(e -> {
+            loadAnalyticsData(dateFilter, gameFilter, durationFilter, metricCards,
+                    engagementPanel, viewerChartPanel, gameChartPanel, durationChartPanel, gameRankings, status, true);
+            loadFollowerSnapshots(followerPanel);
+            loadChatActivity(chatPanel);
+        });
         loadAnalyticsData(dateFilter, gameFilter, durationFilter, metricCards,
-                viewerChartPanel, gameChartPanel, durationChartPanel, gameRankings, status, false);
+                engagementPanel, viewerChartPanel, gameChartPanel, durationChartPanel, gameRankings, status, false);
+        loadFollowerSnapshots(followerPanel);
+        loadChatActivity(chatPanel);
     }
 
     private VBox analyticsPanel(String eyebrow, String heading) {
@@ -1010,41 +1380,51 @@ public class Main extends Application {
     }
 
     private void loadAnalyticsData(ComboBox<String> dateFilter, ComboBox<String> gameFilter, ComboBox<String> durationFilter,
-                                  HBox cards, VBox viewerPanel, VBox gamePanel, VBox durationPanel, VBox rankingPanel,
-                                  Label status, boolean showLoading) {
+                                  HBox cards, VBox engagementPanel, VBox viewerPanel, VBox gamePanel,
+                                  VBox durationPanel, VBox rankingPanel, Label status, boolean showLoading) {
         if (sessionToken == null || sessionToken.isBlank()) { status.setText("Session unavailable. Please sign in again."); return; }
         if (showLoading) status.setText("Refreshing analytics...");
         Thread worker = new Thread(() -> {
             BackendAuthClient.StreamHistoryResult result = backendAuthClient.getStreamHistory(sessionToken);
+            BackendAuthClient.ViewerSnapshotResult snapshotResult =
+                    backendAuthClient.getViewerSnapshots(sessionToken);
+            BackendAuthClient.ChatActivityResult chatResult =
+                    backendAuthClient.getChatActivity(sessionToken);
             Platform.runLater(() -> {
                 if (result == null || !result.successful()) { status.setText(result == null ? "Could not retrieve stream history." : result.message()); return; }
-                java.util.List<BackendAuthClient.StreamHistoryRecord> tracked = result.records().stream()
+                List<BackendAuthClient.StreamHistoryRecord> tracked = result.records().stream()
                         .filter(r -> "tracked".equalsIgnoreCase(r.streamSource()) && r.viewerSamples() > 0).toList();
-                java.util.List<String> games = tracked.stream().map(r -> safeText(r.gameName(), "Unknown game")).distinct().sorted().toList();
+                List<String> games = tracked.stream().map(r -> safeText(r.gameName(), "Unknown game")).distinct().sorted().toList();
                 String previous = gameFilter.getValue();
                 gameFilter.getItems().setAll("All games"); gameFilter.getItems().addAll(games);
                 gameFilter.setValue(previous != null && gameFilter.getItems().contains(previous) ? previous : "All games");
-                renderAnalytics(tracked, dateFilter, gameFilter, durationFilter, cards, viewerPanel, gamePanel, durationPanel, rankingPanel, status);
+                renderAnalytics(tracked, snapshotResult, chatResult, dateFilter, gameFilter, durationFilter,
+                        cards, engagementPanel, viewerPanel, gamePanel, durationPanel, rankingPanel, status);
             });
         }, "analytics-data-loader"); worker.setDaemon(true); worker.start();
     }
 
     private void refreshAnalyticsView(ComboBox<String> dateFilter, ComboBox<String> gameFilter, ComboBox<String> durationFilter,
-                                     HBox cards, VBox viewerPanel, VBox gamePanel, VBox durationPanel, VBox rankingPanel, Label status) {
+                                     HBox cards, VBox engagementPanel, VBox viewerPanel, VBox gamePanel,
+                                VBox durationPanel, VBox rankingPanel, Label status) {
         // Fetch fresh records on filter application so this page never relies on fabricated chart values.
-        loadAnalyticsData(dateFilter, gameFilter, durationFilter, cards, viewerPanel, gamePanel, durationPanel, rankingPanel, status, true);
+        loadAnalyticsData(dateFilter, gameFilter, durationFilter, cards, engagementPanel,
+                viewerPanel, gamePanel, durationPanel, rankingPanel, status, true);
     }
 
-    private void renderAnalytics(java.util.List<BackendAuthClient.StreamHistoryRecord> records,
-                                ComboBox<String> dateFilter, ComboBox<String> gameFilter, ComboBox<String> durationFilter,
-                                HBox cards, VBox viewerPanel, VBox gamePanel, VBox durationPanel, VBox rankingPanel, Label status) {
+    private void renderAnalytics(List<BackendAuthClient.StreamHistoryRecord> records,
+                                 BackendAuthClient.ViewerSnapshotResult snapshotResult,
+                                 BackendAuthClient.ChatActivityResult chatResult,
+                                 ComboBox<String> dateFilter, ComboBox<String> gameFilter, ComboBox<String> durationFilter,
+                                 HBox cards, VBox engagementPanel, VBox viewerPanel, VBox gamePanel,
+                                 VBox durationPanel, VBox rankingPanel, Label status) {
         java.time.LocalDate cutoff = switch (dateFilter.getValue()) {
             case "Last 7 days" -> java.time.LocalDate.now().minusDays(7);
             case "Last 30 days" -> java.time.LocalDate.now().minusDays(30);
             case "Last 90 days" -> java.time.LocalDate.now().minusDays(90);
             default -> null;
         };
-        java.util.List<BackendAuthClient.StreamHistoryRecord> filtered = records.stream().filter(r -> {
+        List<BackendAuthClient.StreamHistoryRecord> filtered = records.stream().filter(r -> {
             if (cutoff != null) { try { if (Instant.parse(r.startedAt()).atZone(ZoneId.of("America/New_York")).toLocalDate().isBefore(cutoff)) return false; } catch (Exception ignored) {} }
             if (gameFilter.getValue() != null && !gameFilter.getValue().equals("All games") && !gameFilter.getValue().equals(safeText(r.gameName(), "Unknown game"))) return false;
             long seconds = r.durationSeconds();
@@ -1066,22 +1446,115 @@ public class Main extends Application {
                 metricCard("Peak Viewers", count == 0 ? "—" : String.valueOf(peak), "Highest recorded peak"),
                 metricCard("Total Stream Time", count == 0 ? "—" : formatDuration(totalSeconds), "Duration of selected streams"));
 
+        renderEngagementScores(engagementPanel, filtered, chatResult);
+
         if (filtered.isEmpty()) {
             Label empty = new Label("No tracked streams match these filters yet."); empty.setTextFill(Color.web(MUTED));
             viewerPanel.getChildren().add(empty); gamePanel.getChildren().add(new Label("No game data for these filters."));
             durationPanel.getChildren().add(new Label("No duration data for these filters.")); rankingPanel.getChildren().add(new Label("No games to rank yet."));
             status.setText("No tracked streams match the selected filters."); return;
         }
-        CategoryAxis x = new CategoryAxis(); NumberAxis y = new NumberAxis();
-        x.setLabel("Stream date"); y.setLabel("Viewers"); x.setTickLabelFill(Color.web(MUTED)); y.setTickLabelFill(Color.web(MUTED));
-        LineChart<String, Number> trend = new LineChart<>(x, y); trend.setLegendVisible(true); trend.setAnimated(false); trend.setCreateSymbols(true); trend.setPrefHeight(320);
-        XYChart.Series<String, Number> averages = new XYChart.Series<>(); averages.setName("Average viewers");
-        XYChart.Series<String, Number> peaks = new XYChart.Series<>(); peaks.setName("Peak viewers");
-        for (var r : filtered) { String date = formatEasternDate(r.startedAt()); if (date.length() > 10) date = date.substring(0, 10); averages.getData().add(new XYChart.Data<>(date, r.averageViewers())); peaks.getData().add(new XYChart.Data<>(date, r.peakViewers())); }
-        trend.getData().addAll(averages, peaks); viewerPanel.getChildren().add(trend);
+        // Plot the actual timestamped viewer readings returned by the backend.
+        if (snapshotResult == null || !snapshotResult.successful()) {
+            Label snapshotError = new Label(snapshotResult == null
+                    ? "Viewer timeline could not be loaded."
+                    : "Viewer timeline unavailable: " + snapshotResult.message());
+            snapshotError.setTextFill(Color.web("#e5a550"));
+            snapshotError.setWrapText(true);
+            viewerPanel.getChildren().add(snapshotError);
+        } else {
+            java.util.Set<String> eligibleStreamIds = filtered.stream()
+                    .map(BackendAuthClient.StreamHistoryRecord::twitchStreamId)
+                    .filter(id -> id != null && !id.isBlank())
+                    .collect(java.util.stream.Collectors.toSet());
 
-        java.util.Map<String, java.util.List<BackendAuthClient.StreamHistoryRecord>> byGame = filtered.stream().collect(java.util.stream.Collectors.groupingBy(r -> safeText(r.gameName(), "Unknown game")));
-        java.util.List<java.util.Map.Entry<String, java.util.List<BackendAuthClient.StreamHistoryRecord>>> ranked = byGame.entrySet().stream().sorted((a,b) -> Double.compare(b.getValue().stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers).average().orElse(0), a.getValue().stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers).average().orElse(0))).toList();
+            List<BackendAuthClient.ViewerSnapshotRecord> visibleSnapshots =
+                    snapshotResult.snapshots().stream()
+                            .filter(s -> eligibleStreamIds.contains(s.twitchStreamId()))
+                            .filter(s -> {
+                                if (s.capturedAt() == null || s.capturedAt().isBlank()) return false;
+                                try {
+                                    java.time.LocalDate snapshotDate = Instant.parse(s.capturedAt())
+                                            .atZone(ZoneId.of("America/New_York")).toLocalDate();
+                                    return cutoff == null || !snapshotDate.isBefore(cutoff);
+                                } catch (Exception ignored) {
+                                    return false;
+                                }
+                            })
+                            .sorted(java.util.Comparator.comparing(
+                                    BackendAuthClient.ViewerSnapshotRecord::capturedAt))
+                            .toList();
+
+            if (visibleSnapshots.isEmpty()) {
+                Label noSnapshots = new Label(
+                        "No timestamped viewer readings are available for these filters yet. " +
+                        "Keep StreamForge running while you are live to collect more readings.");
+                noSnapshots.setTextFill(Color.web(MUTED));
+                noSnapshots.setWrapText(true);
+                viewerPanel.getChildren().add(noSnapshots);
+            } else {
+                CategoryAxis timeAxis = new CategoryAxis();
+                NumberAxis viewerAxis = new NumberAxis();
+                timeAxis.setLabel("Captured time (Eastern)");
+                viewerAxis.setLabel("Concurrent viewers");
+                timeAxis.setTickLabelFill(Color.web(MUTED));
+                viewerAxis.setTickLabelFill(Color.web(MUTED));
+
+                LineChart<String, Number> timeline = new LineChart<>(timeAxis, viewerAxis);
+                timeline.setTitle("");
+                timeline.setLegendVisible(true);
+                timeline.setAnimated(false);
+                timeline.setCreateSymbols(true);
+                timeline.setPrefHeight(340);
+                timeline.setMinHeight(300);
+                timeline.setStyle("-fx-background-color: transparent;");
+
+                java.util.Map<String, XYChart.Series<String, Number>> seriesByStream =
+                        new java.util.LinkedHashMap<>();
+                for (BackendAuthClient.ViewerSnapshotRecord snapshot : visibleSnapshots) {
+                    String streamId = snapshot.twitchStreamId();
+                    XYChart.Series<String, Number> streamSeries =
+                            seriesByStream.computeIfAbsent(streamId, id -> {
+                                XYChart.Series<String, Number> created = new XYChart.Series<>();
+                                created.setName(safeText(snapshot.streamTitle(), "Stream")
+                                        + " · " + safeText(snapshot.gameName(), "Unknown game"));
+                                return created;
+                            });
+
+                    String timeLabel;
+                    try {
+                        timeLabel = DateTimeFormatter.ofPattern("M/d h:mm:ss a", Locale.US)
+                                .withZone(ZoneId.of("America/New_York"))
+                                .format(Instant.parse(snapshot.capturedAt()));
+                    } catch (Exception ignored) {
+                        timeLabel = snapshot.capturedAt();
+                    }
+
+                    XYChart.Data<String, Number> point =
+                            new XYChart.Data<>(timeLabel, snapshot.viewerCount());
+                    String tooltipText = "Viewers: " + snapshot.viewerCount()
+                            + "\nTime: " + timeLabel
+                            + "\nStream: " + safeText(snapshot.streamTitle(), "Untitled stream")
+                            + "\nGame: " + safeText(snapshot.gameName(), "Unknown game");
+                    point.nodeProperty().addListener((obs, oldNode, node) -> {
+                        if (node != null) Tooltip.install(node, new Tooltip(tooltipText));
+                    });
+                    streamSeries.getData().add(point);
+                }
+
+                timeline.getData().addAll(seriesByStream.values());
+                viewerPanel.getChildren().add(timeline);
+
+                Label timelineNote = new Label(visibleSnapshots.size()
+                        + " actual viewer reading(s) · timestamps shown in Eastern Time");
+                timelineNote.setTextFill(Color.web(MUTED));
+                timelineNote.setFont(Font.font(11));
+                viewerPanel.getChildren().add(timelineNote);
+            }
+        }
+
+        java.util.Map<String, List<BackendAuthClient.StreamHistoryRecord>> byGame = filtered.stream().collect(java.util.stream.Collectors.groupingBy(r -> safeText(r.gameName(), "Unknown game")));
+        List<java.util.Map.Entry<String, List<BackendAuthClient.StreamHistoryRecord>>> ranked = byGame.entrySet().stream().sorted((a,b) -> Double.compare(b.getValue().stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers).average().orElse(0), a.getValue().stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers).average().orElse(0))).toList();
         CategoryAxis gx = new CategoryAxis(); NumberAxis gy = new NumberAxis(); gx.setTickLabelFill(Color.web(MUTED)); gy.setTickLabelFill(Color.web(MUTED));
         BarChart<String, Number> gameChart = new BarChart<>(gx, gy); gameChart.setLegendVisible(false); gameChart.setAnimated(false); gameChart.setPrefHeight(280);
         XYChart.Series<String, Number> gameSeries = new XYChart.Series<>();
@@ -1094,38 +1567,1306 @@ public class Main extends Application {
         for (var r : filtered) durationSeries.getData().add(new XYChart.Data<>(formatDuration(r.durationSeconds()) + " · " + formatEasternDate(r.startedAt()), r.averageViewers()));
         durationChart.getData().add(durationSeries); durationPanel.getChildren().add(durationChart);
         for (int i = 0; i < ranked.size(); i++) { var entry = ranked.get(i); double gameAvg = entry.getValue().stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers).average().orElse(0); VBox rankCard = infoCard("#" + (i + 1) + "  " + entry.getKey(), String.format(Locale.US, "%.1f average viewers  ·  %d tracked stream(s)", gameAvg, entry.getValue().size())); rankCard.setMaxWidth(Double.MAX_VALUE); rankingPanel.getChildren().add(rankCard); }
-        status.setText("Showing " + count + " tracked stream(s). Charts use recorded viewer snapshots; imported VODs without snapshots are excluded."); status.setTextFill(Color.web(MUTED));
+        status.setText("Showing " + count + " tracked stream(s). Viewer Trend plots individual timestamped readings; other charts summarize recorded stream analytics."); status.setTextFill(Color.web(MUTED));
+    }
+
+    // ------------------------- ENGAGEMENT SCORES -------------------------
+
+    private void renderEngagementScores(
+            VBox panel,
+            List<BackendAuthClient.StreamHistoryRecord> streams,
+            BackendAuthClient.ChatActivityResult chatResult) {
+
+        while (panel.getChildren().size() > 2) {
+            panel.getChildren().remove(2);
+        }
+
+        if (streams.isEmpty()) {
+            Label empty = new Label("No tracked streams are available for scoring with these filters.");
+            empty.setTextFill(Color.web(MUTED));
+            panel.getChildren().add(empty);
+            return;
+        }
+
+        java.util.Map<String, Integer> messagesByStream = new java.util.HashMap<>();
+        if (chatResult != null && chatResult.successful()) {
+            for (BackendAuthClient.ChatActivityRecord record : chatResult.records()) {
+                if (record.twitchStreamId() != null && !record.twitchStreamId().isBlank()) {
+                    messagesByStream.merge(record.twitchStreamId(),
+                            Math.max(0, record.messageCount()), Integer::sum);
+                }
+            }
+        }
+
+        int maxAverageViewers = streams.stream()
+                .mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers)
+                .max().orElse(0);
+
+        double maxChatRate = streams.stream()
+                .filter(stream -> messagesByStream.containsKey(stream.twitchStreamId()))
+                .mapToDouble(stream -> {
+                    double minutes = Math.max(1.0, stream.durationSeconds() / 60.0);
+                    return messagesByStream.get(stream.twitchStreamId()) / minutes;
+                }).max().orElse(0);
+
+        GridPane table = new GridPane();
+        table.setHgap(18);
+        table.setVgap(12);
+        table.setPadding(new Insets(8, 0, 4, 0));
+        table.setMaxWidth(Double.MAX_VALUE);
+        ColumnConstraints streamColumn = new ColumnConstraints();
+        streamColumn.setPercentWidth(42);
+        ColumnConstraints scoreColumn = new ColumnConstraints();
+        scoreColumn.setPercentWidth(18);
+        ColumnConstraints viewerColumn = new ColumnConstraints();
+        viewerColumn.setPercentWidth(20);
+        ColumnConstraints chatColumn = new ColumnConstraints();
+        chatColumn.setPercentWidth(20);
+        table.getColumnConstraints().addAll(streamColumn, scoreColumn, viewerColumn, chatColumn);
+
+        String[] headings = {"STREAM", "SCORE", "AVG. VIEWERS", "CHAT / MIN"};
+        for (int col = 0; col < headings.length; col++) {
+            Label heading = new Label(headings[col]);
+            heading.setTextFill(Color.web(PURPLE));
+            heading.setFont(Font.font("Arial", FontWeight.BOLD, 10));
+            table.add(heading, col, 0);
+        }
+
+        List<EngagementScoreRow> scoreRows = new java.util.ArrayList<>();
+        for (BackendAuthClient.StreamHistoryRecord stream : streams) {
+            String id = stream.twitchStreamId();
+            boolean hasChat = chatResult != null && chatResult.successful()
+                    && id != null && messagesByStream.containsKey(id);
+            double viewerRate = maxAverageViewers <= 0 ? 0
+                    : Math.max(0, stream.averageViewers()) * 100.0 / maxAverageViewers;
+            double chatRate = 0;
+            if (hasChat && stream.durationSeconds() > 0) {
+                chatRate = messagesByStream.get(id) / (stream.durationSeconds() / 60.0);
+            }
+
+            double score = hasChat
+                    ? (viewerRate * 0.5) + (maxChatRate <= 0 ? 0 : (chatRate * 100.0 / maxChatRate) * 0.5)
+                    : viewerRate;
+            scoreRows.add(new EngagementScoreRow(stream, Math.round(score), hasChat, chatRate));
+        }
+
+        scoreRows.sort(java.util.Comparator.comparingLong(EngagementScoreRow::score).reversed());
+
+        int row = 1;
+        for (EngagementScoreRow item : scoreRows) {
+            BackendAuthClient.StreamHistoryRecord stream = item.stream();
+            Label streamName = new Label(safeText(stream.streamTitle(), "Untitled stream")
+                    + " · " + safeText(stream.gameName(), "Unknown game"));
+            streamName.setTextFill(Color.web(TEXT));
+            streamName.setWrapText(true);
+
+            Label score = new Label(item.hasChat()
+                    ? item.score() + " / 100"
+                    : item.score() + " / 100*");
+            score.setTextFill(Color.web(item.hasChat() ? "#8ee6bd" : "#e5b45c"));
+            score.setFont(Font.font("Arial", FontWeight.BOLD, 14));
+
+            Label viewers = new Label(String.valueOf(stream.averageViewers()));
+            viewers.setTextFill(Color.web(MUTED));
+
+            Label chat = new Label(item.hasChat()
+                    ? String.format(Locale.US, "%.2f", item.chatRate())
+                    : "Not recorded");
+            chat.setTextFill(Color.web(MUTED));
+
+            table.add(streamName, 0, row);
+            table.add(score, 1, row);
+            table.add(viewers, 2, row);
+            table.add(chat, 3, row);
+            row++;
+        }
+
+        Label explanation = new Label(
+                chatResult == null || !chatResult.successful()
+                        ? "Chat data could not be loaded. Scores use viewer performance only and are marked partial."
+                        : "*Partial score: no chat records were available for that stream. Scores compare streams in the current filters; they are not universal ratings.");
+        explanation.setTextFill(Color.web(MUTED));
+        explanation.setFont(Font.font(11));
+        explanation.setWrapText(true);
+
+        Label formula = new Label(
+                "Full score: 50% viewer performance + 50% chat messages per minute. Each part is scaled against the highest value in the selected streams.");
+        formula.setTextFill(Color.web(MUTED));
+        formula.setFont(Font.font(11));
+        formula.setWrapText(true);
+
+        panel.getChildren().addAll(table, formula, explanation);
+    }
+
+    private record EngagementScoreRow(
+            BackendAuthClient.StreamHistoryRecord stream,
+            long score,
+            boolean hasChat,
+            double chatRate) {}
+
+    // ------------------------- FOLLOWER GROWTH -------------------------
+
+    private void loadFollowerSnapshots(VBox followerPanel) {
+        followerPanel.getChildren().removeIf(node ->
+                node instanceof Chart || node instanceof Label && (
+                        ((Label) node).getText().startsWith("Loading")
+                                || ((Label) node).getText().startsWith("Current followers:")
+                                || ((Label) node).getText().startsWith("No follower")
+                                || ((Label) node).getText().startsWith("Follower data")
+                                || ((Label) node).getText().startsWith("Unable to")
+                                || ((Label) node).getText().startsWith("Collected")
+                ));
+
+        Label loading = new Label("Loading your Twitch follower history...");
+        loading.setTextFill(Color.web(MUTED));
+        followerPanel.getChildren().add(loading);
+
+        if (sessionToken == null || sessionToken.isBlank()) {
+            loading.setText("Follower data is unavailable. Please sign in again.");
+            return;
+        }
+
+        Thread worker = new Thread(() -> {
+            BackendAuthClient.FollowerSnapshotResult result =
+                    backendAuthClient.getFollowerSnapshots(sessionToken);
+
+            Platform.runLater(() -> {
+                followerPanel.getChildren().remove(loading);
+
+                if (result == null || !result.successful()) {
+                    Label error = new Label(result == null
+                            ? "Unable to retrieve follower data."
+                            : "Unable to retrieve follower data: " + result.message());
+                    error.setTextFill(Color.web("#e5a550"));
+                    error.setWrapText(true);
+                    followerPanel.getChildren().add(error);
+                    return;
+                }
+
+                List<BackendAuthClient.FollowerSnapshotRecord> snapshots =
+                        result.snapshots().stream()
+                                .filter(snapshot -> snapshot.capturedAt() != null
+                                        && !snapshot.capturedAt().isBlank())
+                                .sorted(java.util.Comparator.comparing(
+                                        BackendAuthClient.FollowerSnapshotRecord::capturedAt))
+                                .toList();
+
+                if (snapshots.isEmpty()) {
+                    Label empty = new Label(
+                            "No follower snapshots have been collected yet. Keep StreamForge running to begin building your growth history.");
+                    empty.setTextFill(Color.web(MUTED));
+                    empty.setWrapText(true);
+                    followerPanel.getChildren().add(empty);
+                    return;
+                }
+
+                BackendAuthClient.FollowerSnapshotRecord latest =
+                        snapshots.get(snapshots.size() - 1);
+
+                Label currentCount = new Label("Current followers: "
+                        + String.format(Locale.US, "%,d", latest.followerCount()));
+                currentCount.setTextFill(Color.web(TEXT));
+                currentCount.setFont(Font.font("Arial", FontWeight.BOLD, 22));
+                followerPanel.getChildren().add(currentCount);
+
+                int firstCount = snapshots.get(0).followerCount();
+                int latestCount = latest.followerCount();
+                int netChange = latestCount - firstCount;
+                String netChangeText = (netChange > 0 ? "+" : "")
+                        + String.format(Locale.US, "%,d", netChange);
+                String growthPercent = firstCount > 0
+                        ? String.format(Locale.US, "%+.2f%%", (netChange * 100.0) / firstCount)
+                        : "Not available";
+                String growthStatus = netChange > 0 ? "Growing"
+                        : netChange < 0 ? "Declining" : "No change";
+
+                HBox growthMetrics = new HBox(12);
+                growthMetrics.getChildren().addAll(
+                        metricCard("Net Follower Change", netChangeText,
+                                "Since first saved snapshot"),
+                        metricCard("Growth Percentage", growthPercent,
+                                "Compared with starting count"),
+                        metricCard("Growth Status", growthStatus,
+                                snapshots.size() < 2 ? "Need another snapshot" : "Based on recorded history")
+                );
+                followerPanel.getChildren().add(growthMetrics);
+
+                CategoryAxis timeAxis = new CategoryAxis();
+                NumberAxis followerAxis = new NumberAxis();
+                timeAxis.setLabel("Captured time (Eastern)");
+                followerAxis.setLabel("Followers");
+                timeAxis.setTickLabelFill(Color.web(MUTED));
+                followerAxis.setTickLabelFill(Color.web(MUTED));
+
+                LineChart<String, Number> chart =
+                        new LineChart<>(timeAxis, followerAxis);
+                chart.setTitle("");
+                chart.setLegendVisible(false);
+                chart.setAnimated(false);
+                chart.setCreateSymbols(true);
+                chart.setPrefHeight(300);
+                chart.setMinHeight(260);
+                chart.setStyle("-fx-background-color: transparent;");
+
+                XYChart.Series<String, Number> series = new XYChart.Series<>();
+                series.setName("Twitch followers");
+
+                for (BackendAuthClient.FollowerSnapshotRecord snapshot : snapshots) {
+                    String timeLabel;
+                    try {
+                        timeLabel = DateTimeFormatter.ofPattern("M/d h:mm a", Locale.US)
+                                .withZone(ZoneId.of("America/New_York"))
+                                .format(Instant.parse(snapshot.capturedAt()));
+                    } catch (Exception ignored) {
+                        timeLabel = snapshot.capturedAt();
+                    }
+
+                    XYChart.Data<String, Number> point =
+                            new XYChart.Data<>(timeLabel, snapshot.followerCount());
+                    String tooltipText = "Followers: "
+                            + String.format(Locale.US, "%,d", snapshot.followerCount())
+                            + "\\nCaptured: " + timeLabel;
+                    point.nodeProperty().addListener((obs, oldNode, node) -> {
+                        if (node != null) {
+                            Tooltip.install(node, new Tooltip(tooltipText));
+                        }
+                    });
+                    series.getData().add(point);
+                }
+
+                chart.getData().add(series);
+                followerPanel.getChildren().add(chart);
+
+                Label note;
+                if (snapshots.size() == 1) {
+                    note = new Label("1 real snapshot collected. Growth comparisons will become available after the next scheduled collection.");
+                } else {
+                    note = new Label(snapshots.size() + " real snapshots collected · Change since first snapshot: "
+                            + netChangeText + " followers · Times shown in Eastern Time");
+                }
+                note.setTextFill(Color.web(MUTED));
+                note.setFont(Font.font(11));
+                note.setWrapText(true);
+                followerPanel.getChildren().add(note);
+            });
+        }, "follower-snapshot-loader");
+
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+
+    // ------------------------- CHAT ACTIVITY -------------------------
+
+    private void loadChatActivity(VBox chatPanel) {
+        chatPanel.getChildren().removeIf(node ->
+                node instanceof Chart
+                        || node instanceof Label && (
+                        ((Label) node).getText().startsWith("Loading")
+                                || ((Label) node).getText().startsWith("No chat")
+                                || ((Label) node).getText().startsWith("Unable to")
+                                || ((Label) node).getText().startsWith("Collected")
+                ));
+
+        Label loading = new Label("Loading your Twitch chat activity...");
+        loading.setTextFill(Color.web(MUTED));
+        chatPanel.getChildren().add(loading);
+
+        if (sessionToken == null || sessionToken.isBlank()) {
+            loading.setText("Chat activity is unavailable. Please sign in again.");
+            return;
+        }
+
+        Thread worker = new Thread(() -> {
+            BackendAuthClient.ChatActivityResult result =
+                    backendAuthClient.getChatActivity(sessionToken);
+
+            Platform.runLater(() -> {
+                chatPanel.getChildren().remove(loading);
+
+                if (result == null || !result.successful()) {
+                    Label error = new Label(result == null
+                            ? "Unable to retrieve chat activity."
+                            : "Unable to retrieve chat activity: " + result.message());
+                    error.setTextFill(Color.web("#e5a550"));
+                    error.setWrapText(true);
+                    chatPanel.getChildren().add(error);
+                    return;
+                }
+
+                List<BackendAuthClient.ChatActivityRecord> records =
+                        result.records().stream()
+                                .filter(record -> record.minuteBucket() != null
+                                        && !record.minuteBucket().isBlank())
+                                .sorted(java.util.Comparator.comparing(
+                                        BackendAuthClient.ChatActivityRecord::minuteBucket))
+                                .toList();
+
+                if (records.isEmpty()) {
+                    Label empty = new Label(
+                            "No chat activity has been collected yet. Start a Twitch stream with StreamForge running. New chat data will appear as messages are received.");
+                    empty.setTextFill(Color.web(MUTED));
+                    empty.setWrapText(true);
+                    chatPanel.getChildren().add(empty);
+                    return;
+                }
+
+                int totalMessages = records.stream()
+                        .mapToInt(BackendAuthClient.ChatActivityRecord::messageCount)
+                        .sum();
+                int peakMessages = records.stream()
+                        .mapToInt(BackendAuthClient.ChatActivityRecord::messageCount)
+                        .max().orElse(0);
+
+                Label summary = new Label(String.format(Locale.US,
+                        "Total messages: %,d    ·    Peak per minute: %,d    ·    Recorded minutes: %,d",
+                        totalMessages, peakMessages, records.size()));
+                summary.setTextFill(Color.web(TEXT));
+                summary.setFont(Font.font("Arial", FontWeight.BOLD, 14));
+                summary.setWrapText(true);
+                chatPanel.getChildren().add(summary);
+
+                CategoryAxis timeAxis = new CategoryAxis();
+                NumberAxis messageAxis = new NumberAxis();
+                timeAxis.setLabel("Time (Eastern)");
+                messageAxis.setLabel("Chat messages per minute");
+                timeAxis.setTickLabelFill(Color.web(MUTED));
+                messageAxis.setTickLabelFill(Color.web(MUTED));
+
+                LineChart<String, Number> chart =
+                        new LineChart<>(timeAxis, messageAxis);
+                chart.setLegendVisible(false);
+                chart.setAnimated(false);
+                chart.setCreateSymbols(false);
+                chart.setPrefHeight(300);
+                chart.setMinHeight(260);
+                chart.setStyle("-fx-background-color: transparent;");
+
+                XYChart.Series<String, Number> series = new XYChart.Series<>();
+                series.setName("Messages per minute");
+
+                for (BackendAuthClient.ChatActivityRecord record : records) {
+                    String timeLabel;
+                    try {
+                        timeLabel = DateTimeFormatter.ofPattern("M/d h:mm a", Locale.US)
+                                .withZone(ZoneId.of("America/New_York"))
+                                .format(Instant.parse(record.minuteBucket()));
+                    } catch (Exception ignored) {
+                        timeLabel = record.minuteBucket();
+                    }
+
+                    XYChart.Data<String, Number> point =
+                            new XYChart.Data<>(timeLabel, record.messageCount());
+                    String tooltipText = "Messages: " + record.messageCount()
+                            + "\\nTime: " + timeLabel;
+                    point.nodeProperty().addListener((obs, oldNode, node) -> {
+                        if (node != null) {
+                            Tooltip.install(node, new Tooltip(tooltipText));
+                        }
+                    });
+                    series.getData().add(point);
+                }
+
+                chart.getData().add(series);
+                chatPanel.getChildren().add(chart);
+
+                Label note = new Label(
+                        records.size() + " minute bucket(s) collected. StreamForge stores message counts only, not chat message text or usernames. Times shown in Eastern Time.");
+                note.setTextFill(Color.web(MUTED));
+                note.setFont(Font.font(11));
+                note.setWrapText(true);
+                chatPanel.getChildren().add(note);
+            });
+        }, "chat-activity-loader");
+
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private void buildRecommendationsPage(VBox content) {
-        content.getChildren().addAll(
-                infoCard("Content opportunities",
-                        "StreamForge will identify topics, games, and content patterns that perform well for your audience."),
-                infoCard("Streaming schedule",
-                        "Recommendations will use your available stream history to help identify useful days and times."),
-                infoCard("Growth suggestions",
-                        "Actionable suggestions will be generated from your connected platform data. No recommendations are generated from sample data.")
-        );
-        content.getChildren().add(emptyState(
-                "Recommendations are waiting for your data",
-                "Connect a creator platform to start generating personalized suggestions."
-        ));
+        VBox recommendationRoot = new VBox(16);
+        recommendationRoot.setMaxWidth(Double.MAX_VALUE);
+
+        Label intro = new Label(
+                "These suggestions are based on your recorded Twitch streams, viewer samples, chat activity, and follower snapshots. StreamForge does not use sample numbers.");
+        intro.setTextFill(Color.web(MUTED));
+        intro.setWrapText(true);
+
+        HBox actions = new HBox(10);
+        actions.setAlignment(Pos.CENTER_LEFT);
+        Button refresh = secondaryButton("↻  Refresh Recommendations");
+        Label status = new Label("Analyzing your creator data...");
+        status.setTextFill(Color.web(MUTED));
+        actions.getChildren().addAll(refresh, status);
+
+        VBox results = new VBox(14);
+        results.setMaxWidth(Double.MAX_VALUE);
+        recommendationRoot.getChildren().addAll(intro, actions, results);
+        content.getChildren().add(recommendationRoot);
+
+        refresh.setOnAction(e -> loadRecommendations(results, status, refresh));
+        loadRecommendations(results, status, refresh);
+    }
+
+    private void loadRecommendations(VBox results, Label status, Button refresh) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            status.setText("Your session is unavailable. Please sign in again.");
+            return;
+        }
+
+        refresh.setDisable(true);
+        status.setText("Analyzing your recorded Twitch data...");
+        results.getChildren().clear();
+        Label loading = new Label("Loading stream performance, chat activity, and follower history...");
+        loading.setTextFill(Color.web(MUTED));
+        results.getChildren().add(loading);
+
+        Thread worker = new Thread(() -> {
+            BackendAuthClient.StreamHistoryResult streamResult =
+                    backendAuthClient.getStreamHistory(sessionToken);
+            BackendAuthClient.ChatActivityResult chatResult =
+                    backendAuthClient.getChatActivity(sessionToken);
+            BackendAuthClient.FollowerSnapshotResult followerResult =
+                    backendAuthClient.getFollowerSnapshots(sessionToken);
+
+            Platform.runLater(() -> {
+                refresh.setDisable(false);
+                results.getChildren().clear();
+
+                if (streamResult == null || !streamResult.successful()) {
+                    status.setText(streamResult == null
+                            ? "Stream history could not be loaded."
+                            : streamResult.message());
+                    results.getChildren().add(emptyState(
+                            "Recommendations are unavailable",
+                            "StreamForge could not retrieve your stream history. Refresh the page or check your backend connection."));
+                    return;
+                }
+
+                List<BackendAuthClient.StreamHistoryRecord> tracked =
+                        streamResult.records().stream()
+                                .filter(r -> "tracked".equalsIgnoreCase(r.streamSource()))
+                                .filter(r -> r.viewerSamples() > 0)
+                                .toList();
+
+                if (tracked.isEmpty()) {
+                    status.setText("Waiting for recorded stream data.");
+                    results.getChildren().add(emptyState(
+                            "Not enough stream data yet",
+                            "Keep StreamForge running while you stream on Twitch. Once it records viewer samples, recommendations about games and stream performance will appear here."));
+                    if (followerResult != null && followerResult.successful()) {
+                        addFollowerRecommendation(results, followerResult.snapshots());
+                    }
+                    return;
+                }
+
+                int recommendationCount = 0;
+                recommendationCount += addGameRecommendation(results, tracked);
+                recommendationCount += addBestTimeRecommendation(results, tracked);
+                recommendationCount += addChatRecommendation(results, tracked, chatResult);
+                recommendationCount += addStreamLengthRecommendation(results, tracked);
+                if (followerResult != null && followerResult.successful()) {
+                    recommendationCount += addFollowerRecommendation(results, followerResult.snapshots());
+                }
+
+                if (recommendationCount == 0) {
+                    results.getChildren().add(emptyState(
+                            "More data will improve your recommendations",
+                            "StreamForge has some stream history, but it needs more comparisons or chat/follower snapshots before it can make useful suggestions."));
+                }
+
+                status.setText(recommendationCount + " data-based recommendation(s) generated · "
+                        + tracked.size() + " tracked stream(s) analyzed");
+            });
+        }, "recommendations-loader");
+
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private int addGameRecommendation(
+            VBox results,
+            List<BackendAuthClient.StreamHistoryRecord> streams) {
+
+        java.util.Map<String, List<BackendAuthClient.StreamHistoryRecord>> byGame =
+                streams.stream().collect(java.util.stream.Collectors.groupingBy(
+                        r -> safeText(r.gameName(), "Unknown game")));
+
+        List<java.util.Map.Entry<String, List<BackendAuthClient.StreamHistoryRecord>>> ranked =
+                byGame.entrySet().stream()
+                        .filter(entry -> !entry.getKey().equals("Unknown game"))
+                        .sorted((a, b) -> Double.compare(
+                                b.getValue().stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers)
+                                        .average().orElse(0),
+                                a.getValue().stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers)
+                                        .average().orElse(0)))
+                        .toList();
+
+        if (ranked.isEmpty()) return 0;
+
+        var best = ranked.get(0);
+        double bestAverage = best.getValue().stream()
+                .mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers)
+                .average().orElse(0);
+
+        String detail = String.format(Locale.US,
+                "%s has your highest recorded average viewer count at %.1f across %d tracked stream(s).",
+                best.getKey(), bestAverage, best.getValue().size());
+
+        if (ranked.size() > 1) {
+            var second = ranked.get(1);
+            double secondAverage = second.getValue().stream()
+                    .mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers)
+                    .average().orElse(0);
+            detail += String.format(Locale.US,
+                    " The next game averages %.1f viewers. Consider testing %s again and comparing the results.",
+                    secondAverage, best.getKey());
+        } else {
+            detail += " You only have one game category with recorded data so far, so compare it with another game after a few more streams.";
+        }
+
+        results.getChildren().add(infoCard("Game with the strongest viewer performance", detail));
+        return 1;
+    }
+
+    private int addBestTimeRecommendation(
+            VBox results,
+            List<BackendAuthClient.StreamHistoryRecord> streams) {
+
+        java.util.Map<Integer, List<BackendAuthClient.StreamHistoryRecord>> byHour =
+                new java.util.HashMap<>();
+
+        for (BackendAuthClient.StreamHistoryRecord stream : streams) {
+            if (stream.startedAt() == null || stream.startedAt().isBlank()) continue;
+            try {
+                int hour = Instant.parse(stream.startedAt())
+                        .atZone(ZoneId.of("America/New_York")).getHour();
+                byHour.computeIfAbsent(hour, ignored -> new java.util.ArrayList<>()).add(stream);
+            } catch (Exception ignored) {
+                // Skip records with an invalid start time rather than guessing.
+            }
+        }
+
+        var strongestHour = byHour.entrySet().stream()
+                .filter(entry -> entry.getValue().size() >= 2)
+                .max(java.util.Comparator.comparingDouble(entry ->
+                        entry.getValue().stream()
+                                .mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers)
+                                .average().orElse(0)));
+
+        if (strongestHour.isEmpty()) return 0;
+
+        int hour = strongestHour.get().getKey();
+        double averageViewers = strongestHour.get().getValue().stream()
+                .mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers)
+                .average().orElse(0);
+        String timeLabel = java.time.LocalTime.of(hour, 0)
+                .format(DateTimeFormatter.ofPattern("h a", Locale.US));
+        String nextHourLabel = java.time.LocalTime.of((hour + 1) % 24, 0)
+                .format(DateTimeFormatter.ofPattern("h a", Locale.US));
+
+        String detail = String.format(Locale.US,
+                "Streams that started between %s and %s Eastern time averaged %.1f viewers across %d tracked streams. Consider testing this start time again and compare it with other time slots. This is an early pattern, not a guarantee of future results.",
+                timeLabel, nextHourLabel, averageViewers, strongestHour.get().getValue().size());
+
+        results.getChildren().add(infoCard("Look at your strongest starting time", detail));
+        return 1;
+    }
+
+    private int addChatRecommendation(
+            VBox results,
+            List<BackendAuthClient.StreamHistoryRecord> streams,
+            BackendAuthClient.ChatActivityResult chatResult) {
+
+        if (chatResult == null || !chatResult.successful() || chatResult.records().isEmpty()) {
+            results.getChildren().add(infoCard(
+                    "Build a chat activity history",
+                    "StreamForge does not have chat records to compare yet. Keep the chat collector running during your next Twitch streams. Once message counts are recorded, StreamForge can identify which streams had the strongest chat activity."));
+            return 1;
+        }
+
+        java.util.Map<String, Integer> messagesByStream = new java.util.HashMap<>();
+        for (BackendAuthClient.ChatActivityRecord record : chatResult.records()) {
+            if (record.twitchStreamId() != null && !record.twitchStreamId().isBlank()) {
+                messagesByStream.merge(record.twitchStreamId(),
+                        Math.max(0, record.messageCount()), Integer::sum);
+            }
+        }
+
+        List<BackendAuthClient.StreamHistoryRecord> withChat = streams.stream()
+                .filter(stream -> stream.twitchStreamId() != null
+                        && messagesByStream.containsKey(stream.twitchStreamId())
+                        && stream.durationSeconds() > 0)
+                .toList();
+
+        if (withChat.isEmpty()) {
+            results.getChildren().add(infoCard(
+                    "Collect chat activity for more streams",
+                    "Chat activity exists, but it could not be matched to the tracked streams in this view. Keep StreamForge running during future streams so it can compare chat activity with viewer performance."));
+            return 1;
+        }
+
+        BackendAuthClient.StreamHistoryRecord best = withChat.stream()
+                .max(java.util.Comparator.comparingDouble(stream ->
+                        messagesByStream.get(stream.twitchStreamId())
+                                / (stream.durationSeconds() / 60.0)))
+                .orElseThrow();
+
+        double bestRate = messagesByStream.get(best.twitchStreamId())
+                / (best.durationSeconds() / 60.0);
+
+        String detail = String.format(Locale.US,
+                "Your highest recorded chat rate was %.2f messages per minute during “%s” (%s). Review what you were doing in that stream and consider testing a similar format again.",
+                bestRate, safeText(best.streamTitle(), "Untitled stream"),
+                safeText(best.gameName(), "Unknown game"));
+
+        results.getChildren().add(infoCard("Repeat content that encouraged conversation", detail));
+        return 1;
+    }
+
+    private int addStreamLengthRecommendation(
+            VBox results,
+            List<BackendAuthClient.StreamHistoryRecord> streams) {
+
+        if (streams.size() < 2) return 0;
+
+        List<BackendAuthClient.StreamHistoryRecord> valid = streams.stream()
+                .filter(r -> r.durationSeconds() > 0)
+                .toList();
+        if (valid.size() < 2) return 0;
+
+        BackendAuthClient.StreamHistoryRecord best = valid.stream()
+                .max(java.util.Comparator.comparingInt(
+                        BackendAuthClient.StreamHistoryRecord::averageViewers))
+                .orElseThrow();
+
+        long durationMinutes = best.durationSeconds() / 60;
+        String durationLabel = durationMinutes >= 60
+                ? (durationMinutes / 60) + "h " + (durationMinutes % 60) + "m"
+                : durationMinutes + "m";
+
+        String detail = "Your highest-average-viewer tracked stream lasted "
+                + durationLabel + " and averaged " + best.averageViewers()
+                + " viewers. Use that length as a reference, not a fixed rule; compare a few streams before deciding what duration works best.";
+
+        results.getChildren().add(infoCard("Use your strongest stream as a duration reference", detail));
+        return 1;
+    }
+
+    private int addFollowerRecommendation(
+            VBox results,
+            List<BackendAuthClient.FollowerSnapshotRecord> followerSnapshots) {
+
+        if (followerSnapshots == null || followerSnapshots.size() < 2) return 0;
+
+        List<BackendAuthClient.FollowerSnapshotRecord> snapshots =
+                followerSnapshots.stream()
+                        .filter(snapshot -> snapshot.capturedAt() != null
+                                && !snapshot.capturedAt().isBlank())
+                        .sorted(java.util.Comparator.comparing(
+                                BackendAuthClient.FollowerSnapshotRecord::capturedAt))
+                        .toList();
+
+        if (snapshots.size() < 2) return 0;
+
+        int first = snapshots.get(0).followerCount();
+        int latest = snapshots.get(snapshots.size() - 1).followerCount();
+        int change = latest - first;
+        double percent = first <= 0 ? 0 : change * 100.0 / first;
+
+        String direction = change > 0 ? "increased" : change < 0 ? "decreased" : "has not changed";
+        String changeText = change > 0 ? "+" + change : String.valueOf(change);
+        String detail = String.format(Locale.US,
+                "Your recorded channel follower count %s by %s (%.2f%%) between the first and latest saved snapshots. Keep tracking this trend and compare it with future streaming periods. These snapshots show channel-wide change and do not attribute new followers to a specific stream.",
+                direction, changeText, percent);
+
+        results.getChildren().add(infoCard("Track your channel's follower trend", detail));
+        return 1;
     }
 
     private void buildClipsPage(VBox content) {
-        content.getChildren().add(emptyState(
-                "No clips available",
-                "When a supported platform provides your clip data, eligible clips will be organized here."
-        ));
+        VBox twitchPanel = analyticsPanel("TWITCH CLIPS", "Clips published on your connected Twitch channel");
+        twitchPanel.setMaxWidth(Double.MAX_VALUE);
+
+        Label twitchStatus = new Label("Load clips from your connected Twitch account.");
+        twitchStatus.setTextFill(Color.web(MUTED));
+
+        TableView<BackendAuthClient.TwitchClipRecord> clipsTable = new TableView<>();
+        clipsTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
+        clipsTable.setPlaceholder(new Label("No Twitch clips loaded yet."));
+        clipsTable.setPrefHeight(390);
+        clipsTable.setStyle("-fx-background-color: " + CARD + "; -fx-control-inner-background: " + CARD + "; " +
+                "-fx-background-radius: 12; -fx-border-color: #292938; -fx-border-radius: 12; " +
+                "-fx-table-cell-border-color: #28283a; -fx-selection-bar: #3b3159;");
+
+        TableColumn<BackendAuthClient.TwitchClipRecord, String> clipTitle = new TableColumn<>("Clip");
+        clipTitle.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                safeText(data.getValue().title(), "Untitled clip")));
+        TableColumn<BackendAuthClient.TwitchClipRecord, String> creator = new TableColumn<>("Created by");
+        creator.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                safeText(data.getValue().creatorName(), "Unknown")));
+        TableColumn<BackendAuthClient.TwitchClipRecord, String> views = new TableColumn<>("Views");
+        views.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                String.format(Locale.US, "%,d", data.getValue().viewCount())));
+        TableColumn<BackendAuthClient.TwitchClipRecord, String> duration = new TableColumn<>("Length");
+        duration.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                String.format(Locale.US, "%.1f sec", data.getValue().duration())));
+        TableColumn<BackendAuthClient.TwitchClipRecord, String> created = new TableColumn<>("Created");
+        created.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                formatEasternDate(data.getValue().createdAt())));
+        clipsTable.getColumns().addAll(clipTitle, creator, views, duration, created);
+
+        Button refreshClips = primaryButton("↻  Load Twitch Clips");
+        refreshClips.setMaxWidth(210);
+        Button openClip = secondaryButton("Open Selected Clip");
+        openClip.setMaxWidth(190);
+        refreshClips.setOnAction(e -> {
+            twitchStatus.setText("Loading clips from Twitch...");
+            refreshClips.setDisable(true);
+            Thread worker = new Thread(() -> {
+                BackendAuthClient.TwitchClipsResult result = backendAuthClient.getTwitchClips(sessionToken);
+                Platform.runLater(() -> {
+                    refreshClips.setDisable(false);
+                    twitchStatus.setText(result.message());
+                    if (result.successful()) clipsTable.getItems().setAll(result.clips());
+                });
+            }, "twitch-clips-loader");
+            worker.setDaemon(true);
+            worker.start();
+        });
+        openClip.setOnAction(e -> {
+            BackendAuthClient.TwitchClipRecord selected = clipsTable.getSelectionModel().getSelectedItem();
+            if (selected == null || selected.url() == null || selected.url().isBlank()) {
+                twitchStatus.setText("Select a Twitch clip first.");
+                return;
+            }
+            try {
+                java.awt.Desktop.getDesktop().browse(java.net.URI.create(selected.url()));
+            } catch (Exception ex) {
+                twitchStatus.setText("Unable to open the selected Twitch clip.");
+            }
+        });
+        HBox twitchActions = new HBox(10, refreshClips, openClip, twitchStatus);
+        twitchActions.setAlignment(Pos.CENTER_LEFT);
+        twitchPanel.getChildren().addAll(twitchActions, clipsTable);
+
+        VBox uploadsPanel = analyticsPanel("MY UPLOADS", "Keep your own video files together in your StreamForge library");
+        uploadsPanel.setMaxWidth(Double.MAX_VALUE);
+        Label uploadInfo = new Label("Choose video files from your computer. StreamForge copies them into a local library folder so the originals stay untouched.");
+        uploadInfo.setTextFill(Color.web(MUTED));
+        uploadInfo.setWrapText(true);
+
+        ListView<String> uploadList = new ListView<>();
+        uploadList.setPrefHeight(190);
+        uploadList.setPlaceholder(new Label("No videos uploaded yet."));
+        uploadList.setStyle("-fx-background-color: " + CARD + "; -fx-control-inner-background: " + CARD + ";");
+
+        Path uploadDirectory = Path.of(System.getProperty("user.home"), "StreamForge", "uploads");
+        Runnable reloadUploads = () -> {
+            try {
+                Files.createDirectories(uploadDirectory);
+                List<String> names;
+                try (var paths = Files.list(uploadDirectory)) {
+                    names = paths.filter(Files::isRegularFile)
+                            .map(path -> path.getFileName().toString())
+                            .sorted(String.CASE_INSENSITIVE_ORDER)
+                            .toList();
+                }
+                uploadList.getItems().setAll(names);
+            } catch (Exception ex) {
+                uploadInfo.setText("Could not open the local upload folder: " + ex.getMessage());
+            }
+        };
+
+        Button addVideos = primaryButton("+  Upload Videos");
+        addVideos.setMaxWidth(190);
+        Button openUploadFolder = secondaryButton("Open Upload Folder");
+        openUploadFolder.setMaxWidth(190);
+        Label uploadStatus = new Label("Files are stored locally on this computer.");
+        uploadStatus.setTextFill(Color.web(MUTED));
+        addVideos.setOnAction(e -> {
+            FileChooser chooser = new FileChooser();
+            chooser.setTitle("Choose videos for StreamForge");
+            chooser.getExtensionFilters().addAll(
+                    new FileChooser.ExtensionFilter("Video files", "*.mp4", "*.mov", "*.m4v", "*.webm", "*.mkv", "*.avi"),
+                    new FileChooser.ExtensionFilter("All files", "*.*")
+            );
+            List<File> selectedFiles = chooser.showOpenMultipleDialog(primaryStage);
+            if (selectedFiles == null || selectedFiles.isEmpty()) return;
+            int copied = 0;
+            try {
+                Files.createDirectories(uploadDirectory);
+                for (File selected : selectedFiles) {
+                    String originalName = selected.getName().replaceAll("[^A-Za-z0-9._ -]", "_");
+                    String storedName = java.util.UUID.randomUUID().toString().substring(0, 8) + "_" + originalName;
+                    Files.copy(selected.toPath(), uploadDirectory.resolve(storedName), StandardCopyOption.COPY_ATTRIBUTES);
+                    copied++;
+                }
+                uploadStatus.setText("Added " + copied + " video file(s) to your local library.");
+                reloadUploads.run();
+            } catch (Exception ex) {
+                uploadStatus.setText("Upload stopped: " + ex.getMessage());
+            }
+        });
+        openUploadFolder.setOnAction(e -> {
+            try {
+                Files.createDirectories(uploadDirectory);
+                java.awt.Desktop.getDesktop().open(uploadDirectory.toFile());
+            } catch (Exception ex) {
+                uploadStatus.setText("Unable to open the upload folder.");
+            }
+        });
+        HBox uploadActions = new HBox(10, addVideos, openUploadFolder, uploadStatus);
+        uploadActions.setAlignment(Pos.CENTER_LEFT);
+        uploadsPanel.getChildren().addAll(uploadInfo, uploadActions, uploadList);
+
+        Label limitation = new Label("Note: uploaded videos are currently stored locally. Automatic video analysis and cloud syncing are separate features we can add after the clip library is working.");
+        limitation.setTextFill(Color.web("#e5b45c"));
+        limitation.setWrapText(true);
+        content.getChildren().addAll(twitchPanel, uploadsPanel, limitation);
+        reloadUploads.run();
     }
 
     private void buildSchedulePage(VBox content) {
-        content.getChildren().addAll(
-                infoCard("Your streaming calendar",
-                        "Your upcoming streaming sessions and planning tools will be shown here."),
-                emptyState("No schedule added",
-                        "Scheduling tools are coming next. You can use this section as the home for your streaming plan.")
-        );
+        VBox schedulePanel = analyticsPanel("PLAN YOUR STREAMS",
+                "Add upcoming sessions and keep your streaming routine organized");
+        schedulePanel.setMaxWidth(Double.MAX_VALUE);
+
+        Label intro = new Label("Create a plan for your next broadcast. Your schedule is saved on this computer and will still be here when you reopen StreamForge.");
+        intro.setTextFill(Color.web(MUTED));
+        intro.setWrapText(true);
+
+        DatePicker datePicker = new DatePicker(java.time.LocalDate.now());
+        datePicker.setPrefWidth(170);
+        TextField timeField = new TextField("19:00");
+        timeField.setPromptText("HH:mm (24-hour)");
+        timeField.setPrefWidth(135);
+        TextField titleField = new TextField();
+        titleField.setPromptText("Example: Ranked with viewers");
+        titleField.setPrefWidth(260);
+        TextField gameField = new TextField();
+        gameField.setPromptText("Game or category");
+        gameField.setPrefWidth(210);
+        TextField notesField = new TextField();
+        notesField.setPromptText("Optional notes or goals");
+        notesField.setPrefWidth(300);
+        for (TextField field : List.of(timeField, titleField, gameField, notesField)) styleInput(field);
+
+        Label status = new Label("Your planned sessions will appear below.");
+        status.setTextFill(Color.web(MUTED));
+        Label formHeading = new Label("Add a streaming session");
+        formHeading.setTextFill(Color.web(TEXT));
+        formHeading.setFont(Font.font("Arial", FontWeight.BOLD, 16));
+
+        TableView<ScheduleEntry> table = new TableView<>();
+        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
+        table.setPrefHeight(360);
+        table.setPlaceholder(new Label("No sessions planned yet. Add your first stream above."));
+        table.setStyle("-fx-background-color: " + CARD + "; -fx-control-inner-background: " + CARD + "; " +
+                "-fx-background-radius: 12; -fx-border-color: #292938; -fx-border-radius: 12; " +
+                "-fx-table-cell-border-color: #28283a; -fx-selection-bar: #3b3159;");
+
+        TableColumn<ScheduleEntry, String> dateColumn = new TableColumn<>("Date");
+        dateColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                data.getValue().dateTime().format(DateTimeFormatter.ofPattern("M/d/yyyy"))));
+        TableColumn<ScheduleEntry, String> timeColumn = new TableColumn<>("Time");
+        timeColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(
+                data.getValue().dateTime().format(DateTimeFormatter.ofPattern("h:mm a"))));
+        TableColumn<ScheduleEntry, String> titleColumn = new TableColumn<>("Stream title");
+        titleColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(data.getValue().title()));
+        TableColumn<ScheduleEntry, String> gameColumn = new TableColumn<>("Game / category");
+        gameColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(data.getValue().game()));
+        TableColumn<ScheduleEntry, String> notesColumn = new TableColumn<>("Notes");
+        notesColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(data.getValue().notes()));
+        table.getColumns().addAll(dateColumn, timeColumn, titleColumn, gameColumn, notesColumn);
+
+        List<ScheduleEntry> entries = loadScheduleEntries();
+        javafx.collections.ObservableList<ScheduleEntry> rows = javafx.collections.FXCollections.observableArrayList();
+        rows.setAll(entries);
+        sortScheduleRows(rows);
+        table.setItems(rows);
+
+        final ScheduleEntry[] editing = {null};
+        Button saveButton = primaryButton("+  Add to Schedule");
+        saveButton.setMaxWidth(190);
+        Button clearButton = secondaryButton("Clear Form");
+        clearButton.setMaxWidth(130);
+        Button editButton = secondaryButton("Edit Selected");
+        editButton.setMaxWidth(140);
+        Button deleteButton = secondaryButton("Delete Selected");
+        deleteButton.setMaxWidth(150);
+
+        Runnable clearForm = () -> {
+            editing[0] = null;
+            datePicker.setValue(java.time.LocalDate.now());
+            timeField.setText("19:00");
+            titleField.clear();
+            gameField.clear();
+            notesField.clear();
+            saveButton.setText("+  Add to Schedule");
+            formHeading.setText("Add a streaming session");
+        };
+
+        saveButton.setOnAction(e -> {
+            String title = titleField.getText() == null ? "" : titleField.getText().trim();
+            String game = gameField.getText() == null ? "" : gameField.getText().trim();
+            String notes = notesField.getText() == null ? "" : notesField.getText().trim();
+            if (datePicker.getValue() == null || title.isBlank() || game.isBlank()) {
+                status.setText("Choose a date and enter a stream title and game/category.");
+                status.setTextFill(Color.web("#ff8585"));
+                return;
+            }
+            java.time.LocalTime parsedTime;
+            try {
+                parsedTime = java.time.LocalTime.parse(timeField.getText().trim(), DateTimeFormatter.ofPattern("H:mm"));
+            } catch (Exception ex) {
+                status.setText("Enter a valid time in 24-hour format, such as 19:30.");
+                status.setTextFill(Color.web("#ff8585"));
+                return;
+            }
+            java.time.LocalDateTime dateTime = java.time.LocalDateTime.of(datePicker.getValue(), parsedTime);
+            ScheduleEntry updated = new ScheduleEntry(
+                    editing[0] == null ? java.util.UUID.randomUUID().toString() : editing[0].id(),
+                    dateTime, title, game, notes);
+            if (editing[0] == null) rows.add(updated);
+            else {
+                int index = rows.indexOf(editing[0]);
+                if (index >= 0) rows.set(index, updated);
+            }
+            sortScheduleRows(rows);
+            if (saveScheduleEntries(rows)) {
+                status.setText(editing[0] == null ? "Stream session added to your schedule." : "Stream session updated.");
+                status.setTextFill(Color.web("#8ee6bd"));
+                clearForm.run();
+            } else {
+                status.setText("Could not save your schedule. Check that StreamForge can write to your user folder.");
+                status.setTextFill(Color.web("#ff8585"));
+            }
+        });
+
+        clearButton.setOnAction(e -> {
+            clearForm.run();
+            status.setText("Form cleared.");
+            status.setTextFill(Color.web(MUTED));
+        });
+        editButton.setOnAction(e -> {
+            ScheduleEntry selected = table.getSelectionModel().getSelectedItem();
+            if (selected == null) {
+                status.setText("Select a session in the table before editing it.");
+                status.setTextFill(Color.web("#ff8585"));
+                return;
+            }
+            editing[0] = selected;
+            datePicker.setValue(selected.dateTime().toLocalDate());
+            timeField.setText(selected.dateTime().format(DateTimeFormatter.ofPattern("HH:mm")));
+            titleField.setText(selected.title());
+            gameField.setText(selected.game());
+            notesField.setText(selected.notes());
+            saveButton.setText("Save Changes");
+            formHeading.setText("Edit streaming session");
+            status.setText("Update the details, then choose Save Changes.");
+            status.setTextFill(Color.web(MUTED));
+        });
+        deleteButton.setOnAction(e -> {
+            ScheduleEntry selected = table.getSelectionModel().getSelectedItem();
+            if (selected == null) {
+                status.setText("Select a session in the table before deleting it.");
+                status.setTextFill(Color.web("#ff8585"));
+                return;
+            }
+            rows.remove(selected);
+            if (saveScheduleEntries(rows)) {
+                if (editing[0] == selected) clearForm.run();
+                status.setText("Selected session deleted.");
+                status.setTextFill(Color.web("#8ee6bd"));
+            } else {
+                rows.add(selected);
+                sortScheduleRows(rows);
+                status.setText("Could not save the change. The session was kept in the list.");
+                status.setTextFill(Color.web("#ff8585"));
+            }
+        });
+
+        HBox firstRow = new HBox(10, datePicker, timeField, titleField);
+        firstRow.setAlignment(Pos.CENTER_LEFT);
+        HBox secondRow = new HBox(10, gameField, notesField);
+        secondRow.setAlignment(Pos.CENTER_LEFT);
+        HBox formActions = new HBox(10, saveButton, clearButton, status);
+        formActions.setAlignment(Pos.CENTER_LEFT);
+        HBox tableActions = new HBox(10, editButton, deleteButton);
+        tableActions.setAlignment(Pos.CENTER_LEFT);
+
+        schedulePanel.getChildren().addAll(formHeading, intro, firstRow, secondRow, formActions,
+                new Label("Your planned sessions"), tableActions, table);
+        content.getChildren().add(schedulePanel);
+    }
+
+    private record ScheduleEntry(String id, java.time.LocalDateTime dateTime,
+                                 String title, String game, String notes) { }
+
+    private Path scheduleFilePath() {
+        return Path.of(System.getProperty("user.home"), "StreamForge", "schedule.txt");
+    }
+
+    private List<ScheduleEntry> loadScheduleEntries() {
+        Path file = scheduleFilePath();
+        if (!Files.exists(file)) return new java.util.ArrayList<>();
+        List<ScheduleEntry> entries = new java.util.ArrayList<>();
+        try {
+            for (String line : Files.readAllLines(file, java.nio.charset.StandardCharsets.UTF_8)) {
+                String[] parts = line.split("\\t", -1);
+                if (parts.length != 5) continue;
+                entries.add(new ScheduleEntry(parts[0], java.time.LocalDateTime.parse(parts[1]),
+                        decodeScheduleText(parts[2]), decodeScheduleText(parts[3]), decodeScheduleText(parts[4])));
+            }
+        } catch (Exception ex) {
+            ex.printStackTrace();
+        }
+        return entries;
+    }
+
+    private boolean saveScheduleEntries(List<ScheduleEntry> entries) {
+        Path file = scheduleFilePath();
+        try {
+            Files.createDirectories(file.getParent());
+            List<String> lines = entries.stream().map(entry -> entry.id() + "\t"
+                    + entry.dateTime() + "\t" + encodeScheduleText(entry.title()) + "\t"
+                    + encodeScheduleText(entry.game()) + "\t" + encodeScheduleText(entry.notes())).toList();
+            Files.write(file, lines, java.nio.charset.StandardCharsets.UTF_8);
+            return true;
+        } catch (Exception ex) {
+            ex.printStackTrace();
+            return false;
+        }
+    }
+
+    private String encodeScheduleText(String value) {
+        return java.util.Base64.getEncoder().encodeToString(
+                value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private String decodeScheduleText(String value) {
+        try {
+            return new String(java.util.Base64.getDecoder().decode(value), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception ex) {
+            return "";
+        }
+    }
+
+    private void sortScheduleRows(List<ScheduleEntry> entries) {
+        entries.sort(java.util.Comparator.comparing(ScheduleEntry::dateTime));
+    }
+
+    // --------------------------- STREAM GOALS ---------------------------
+
+    private void buildGoalsPage(VBox content) {
+        VBox panel = analyticsPanel("CREATOR PROGRESS", "Your streaming goals");
+        Label intro = new Label("Set targets for your channel and let StreamForge compare them with your recorded Twitch data. Progress refreshes when you open this page or press Refresh.");
+        intro.setTextFill(Color.web(MUTED));
+        intro.setWrapText(true);
+        intro.setMaxWidth(850);
+
+        ComboBox<String> typeField = new ComboBox<>();
+        typeField.getItems().addAll("Followers", "Average viewers", "Chat messages per minute", "Streams this week");
+        typeField.setPromptText("Choose a goal");
+        typeField.setPrefWidth(250);
+        TextField targetField = new TextField();
+        targetField.setPromptText("Target number");
+        styleInput(targetField);
+        targetField.setPrefWidth(150);
+
+        Button addButton = primaryButton("+  Add Goal");
+        Button refreshButton = secondaryButton("↻  Refresh Progress");
+        Label status = new Label("Add a goal to get started.");
+        status.setTextFill(Color.web(MUTED));
+
+        TableView<GoalEntry> table = new TableView<>();
+        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
+        table.setPlaceholder(new Label("No goals yet. Add your first goal above."));
+        table.setFixedCellSize(48);
+        table.setStyle("-fx-background-color: " + CARD + "; -fx-control-inner-background: " + CARD + "; -fx-background-radius: 12; -fx-border-color: #292938;");
+
+        TableColumn<GoalEntry, String> goalColumn = new TableColumn<>("Goal");
+        goalColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(data.getValue().type()));
+        TableColumn<GoalEntry, String> targetColumn = new TableColumn<>("Target");
+        targetColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(formatGoalNumber(data.getValue().target(), data.getValue().type())));
+        TableColumn<GoalEntry, String> currentColumn = new TableColumn<>("Current");
+        currentColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(data.getValue().currentText()));
+        TableColumn<GoalEntry, String> progressColumn = new TableColumn<>("Progress");
+        progressColumn.setCellValueFactory(data -> new javafx.beans.property.SimpleStringProperty(data.getValue().progressText()));
+        table.getColumns().addAll(goalColumn, targetColumn, currentColumn, progressColumn);
+
+        javafx.collections.ObservableList<GoalEntry> rows = javafx.collections.FXCollections.observableArrayList(loadGoalEntries());
+        table.setItems(rows);
+        Button deleteButton = secondaryButton("Delete Selected");
+        addButton.setOnAction(e -> {
+            String type = typeField.getValue();
+            if (type == null || type.isBlank()) {
+                status.setText("Choose the type of goal first.");
+                status.setTextFill(Color.web("#ff8585"));
+                return;
+            }
+            double target;
+            try {
+                target = Double.parseDouble(targetField.getText().trim());
+                if (!Double.isFinite(target) || target <= 0) throw new NumberFormatException();
+            } catch (Exception ex) {
+                status.setText("Enter a target number greater than zero.");
+                status.setTextFill(Color.web("#ff8585"));
+                return;
+            }
+            if (rows.stream().anyMatch(g -> g.type().equals(type))) {
+                status.setText("You already have a goal for this metric. Delete it first to change the target.");
+                status.setTextFill(Color.web("#ff8585"));
+                return;
+            }
+            rows.add(new GoalEntry(java.util.UUID.randomUUID().toString(), type, target, "Not refreshed", "—"));
+            if (saveGoalEntries(rows)) {
+                typeField.setValue(null);
+                targetField.clear();
+                status.setText("Goal saved. Refresh progress to compare it with your Twitch data.");
+                status.setTextFill(Color.web("#8ee6bd"));
+            } else {
+                rows.remove(rows.size() - 1);
+                status.setText("Could not save the goal. Check your StreamForge user folder permissions.");
+                status.setTextFill(Color.web("#ff8585"));
+            }
+        });
+        deleteButton.setOnAction(e -> {
+            GoalEntry selected = table.getSelectionModel().getSelectedItem();
+            if (selected == null) {
+                status.setText("Select a goal in the table before deleting it.");
+                status.setTextFill(Color.web("#ff8585"));
+                return;
+            }
+            rows.remove(selected);
+            if (saveGoalEntries(rows)) {
+                status.setText("Selected goal deleted.");
+                status.setTextFill(Color.web("#8ee6bd"));
+            } else {
+                rows.add(selected);
+                status.setText("Could not save the change. The goal was kept.");
+                status.setTextFill(Color.web("#ff8585"));
+            }
+        });
+        refreshButton.setOnAction(e -> refreshGoalProgress(rows, status, refreshButton));
+
+        HBox form = new HBox(10, typeField, targetField, addButton);
+        form.setAlignment(Pos.CENTER_LEFT);
+        HBox actions = new HBox(10, refreshButton, deleteButton, status);
+        actions.setAlignment(Pos.CENTER_LEFT);
+        panel.getChildren().addAll(intro, form, actions, table,
+                infoCard("How progress is calculated", "Followers use your latest Twitch follower snapshot. Average viewers uses your tracked streams only. Chat messages per minute uses recorded chat-minute buckets. Streams this week counts tracked streams that started in the last seven days. Imported VODs are not counted as tracked streams."));
+        content.getChildren().add(panel);
+        if (!rows.isEmpty()) refreshGoalProgress(rows, status, refreshButton);
+    }
+
+    private void refreshGoalProgress(javafx.collections.ObservableList<GoalEntry> rows, Label status, Button refreshButton) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            status.setText("Your session is unavailable. Please sign in again.");
+            status.setTextFill(Color.web("#ff8585"));
+            return;
+        }
+        refreshButton.setDisable(true);
+        status.setText("Loading your latest Twitch metrics...");
+        Thread worker = new Thread(() -> {
+            BackendAuthClient.StreamHistoryResult streams = backendAuthClient.getStreamHistory(sessionToken);
+            BackendAuthClient.FollowerSnapshotResult followers = backendAuthClient.getFollowerSnapshots(sessionToken);
+            BackendAuthClient.ChatActivityResult chats = backendAuthClient.getChatActivity(sessionToken);
+            Platform.runLater(() -> {
+                refreshButton.setDisable(false);
+                if (streams == null || !streams.successful()) {
+                    status.setText("Could not load stream history. Check your backend connection and try again.");
+                    status.setTextFill(Color.web("#ff8585"));
+                    return;
+                }
+                List<BackendAuthClient.StreamHistoryRecord> tracked = streams.records().stream()
+                        .filter(r -> "tracked".equalsIgnoreCase(r.streamSource()))
+                        .filter(r -> r.viewerSamples() > 0).toList();
+                double averageViewers = tracked.stream().mapToInt(BackendAuthClient.StreamHistoryRecord::averageViewers)
+                        .average().orElse(0);
+                long streamsThisWeek = tracked.stream().filter(r -> {
+                    Instant started = parseGoalInstant(r.startedAt());
+                    return started != null && !started.isBefore(Instant.now().minus(7, java.time.temporal.ChronoUnit.DAYS));
+                }).count();
+                double chatPerMinute = chats != null && chats.successful() && !chats.records().isEmpty()
+                        ? chats.records().stream().mapToInt(BackendAuthClient.ChatActivityRecord::messageCount).average().orElse(0) : -1;
+                int followerCount = -1;
+                if (followers != null && followers.successful() && !followers.snapshots().isEmpty()) {
+                    followerCount = followers.snapshots().stream()
+                            .max(java.util.Comparator.comparing(BackendAuthClient.FollowerSnapshotRecord::capturedAt))
+                            .map(BackendAuthClient.FollowerSnapshotRecord::followerCount).orElse(-1);
+                }
+                for (int i = 0; i < rows.size(); i++) {
+                    GoalEntry goal = rows.get(i);
+                    double current;
+                    boolean available = true;
+                    switch (goal.type()) {
+                        case "Followers" -> { current = followerCount; available = followerCount >= 0; }
+                        case "Average viewers" -> { current = averageViewers; available = !tracked.isEmpty(); }
+                        case "Chat messages per minute" -> { current = chatPerMinute; available = chatPerMinute >= 0; }
+                        case "Streams this week" -> { current = streamsThisWeek; available = true; }
+                        default -> { current = 0; available = false; }
+                    }
+                    String currentText = available ? formatGoalNumber(current, goal.type()) : "No data yet";
+                    String progressText = available ? String.format(Locale.US, "%.0f%%", Math.min(100, current / goal.target() * 100)) : "Waiting for data";
+                    rows.set(i, new GoalEntry(goal.id(), goal.type(), goal.target(), currentText, progressText));
+                }
+                saveGoalEntries(rows);
+                status.setText("Progress updated from your recorded Twitch data.");
+                status.setTextFill(Color.web("#8ee6bd"));
+            });
+        });
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private String formatGoalNumber(double value, String type) {
+        if (type.equals("Average viewers") || type.equals("Chat messages per minute"))
+            return String.format(Locale.US, "%.1f", value);
+        return String.format(Locale.US, "%.0f", value);
+    }
+
+    private Instant parseGoalInstant(String value) {
+        if (value == null || value.isBlank()) return null;
+        try { return Instant.parse(value); } catch (Exception ignored) { }
+        try { return java.time.OffsetDateTime.parse(value).toInstant(); } catch (Exception ignored) { }
+        try { return java.time.LocalDateTime.parse(value).atZone(ZoneId.systemDefault()).toInstant(); } catch (Exception ignored) { }
+        return null;
+    }
+
+    private record GoalEntry(String id, String type, double target, String currentText, String progressText) { }
+
+    private Path goalFilePath() {
+        return Path.of(System.getProperty("user.home"), "StreamForge", "goals.txt");
+    }
+
+    private List<GoalEntry> loadGoalEntries() {
+        List<GoalEntry> goals = new java.util.ArrayList<>();
+        Path file = goalFilePath();
+        if (!Files.exists(file)) return goals;
+        try {
+            for (String line : Files.readAllLines(file, java.nio.charset.StandardCharsets.UTF_8)) {
+                String[] parts = line.split("\\t", -1);
+                if (parts.length != 5) continue;
+                try { goals.add(new GoalEntry(parts[0], decodeScheduleText(parts[1]), Double.parseDouble(parts[2]),
+                        decodeScheduleText(parts[3]), decodeScheduleText(parts[4]))); }
+                catch (Exception ignored) { }
+            }
+        } catch (Exception ex) { ex.printStackTrace(); }
+        return goals;
+    }
+
+    private boolean saveGoalEntries(List<GoalEntry> goals) {
+        try {
+            Path file = goalFilePath();
+            Files.createDirectories(file.getParent());
+            List<String> lines = goals.stream().map(g -> g.id() + "\t" + encodeScheduleText(g.type()) + "\t"
+                    + g.target() + "\t" + encodeScheduleText(g.currentText()) + "\t"
+                    + encodeScheduleText(g.progressText())).toList();
+            Files.write(file, lines, java.nio.charset.StandardCharsets.UTF_8);
+            return true;
+        } catch (Exception ex) { ex.printStackTrace(); return false; }
     }
 
     private void buildSettingsPage(VBox content, User user) {

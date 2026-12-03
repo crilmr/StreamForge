@@ -129,7 +129,7 @@ public class TwitchController {
                     .queryParam("client_id", clientId)
                     .queryParam("redirect_uri", redirectUri)
                     .queryParam("response_type", "code")
-                    .queryParam("scope", "")
+                    .queryParam("scope", "moderator:read:followers user:read:chat")
                     .queryParam("state", state)
                     .build()
                     .encode()

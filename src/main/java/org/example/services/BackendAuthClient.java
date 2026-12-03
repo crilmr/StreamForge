@@ -456,6 +456,194 @@ public class BackendAuthClient {
     }
 
     
+
+    // ------------------------- VIEWER SNAPSHOTS -------------------------
+
+    public ViewerSnapshotResult getViewerSnapshots(String sessionToken) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            return ViewerSnapshotResult.failure("Your StreamForge session is missing.");
+        }
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/api/twitch/viewer-snapshots?limit=5000"))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("Authorization", "Bearer " + sessionToken)
+                    .GET()
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(
+                    request, HttpResponse.BodyHandlers.ofString()
+            );
+            if (response.statusCode() != 200) {
+                String message = "Unable to retrieve viewer snapshots (HTTP "
+                        + response.statusCode() + ").";
+                try {
+                    JsonNode error = objectMapper.readTree(response.body());
+                    message = error.isTextual() ? error.asText()
+                            : error.path("message").asText(message);
+                } catch (Exception ignored) {
+                    if (response.body() != null && !response.body().isBlank()) {
+                        message = response.body();
+                    }
+                }
+                return ViewerSnapshotResult.failure(message);
+            }
+
+            JsonNode root = response.body().isBlank()
+                    ? objectMapper.createArrayNode()
+                    : objectMapper.readTree(response.body());
+            if (!root.isArray()) {
+                return ViewerSnapshotResult.failure(
+                        "The viewer-snapshot response had an unexpected format.");
+            }
+
+            List<ViewerSnapshotRecord> snapshots = new ArrayList<>();
+            for (JsonNode node : root) {
+                snapshots.add(new ViewerSnapshotRecord(
+                        node.path("twitchStreamId").asText(""),
+                        node.path("viewerCount").asInt(),
+                        node.path("capturedAt").asText(""),
+                        node.path("streamTitle").asText(""),
+                        node.path("gameName").asText("")
+                ));
+            }
+            return new ViewerSnapshotResult(true, snapshots, "Viewer snapshots retrieved.");
+        } catch (Exception e) {
+            return ViewerSnapshotResult.failure(
+                    "Could not retrieve viewer snapshots. Make sure the backend is running.");
+        }
+    }
+
+
+    // ------------------------- CHAT ACTIVITY -------------------------
+
+    public ChatActivityResult getChatActivity(String sessionToken) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            return ChatActivityResult.failure("Your StreamForge session is missing.");
+        }
+
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/api/twitch/chat-activity?limit=5000"))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("Authorization", "Bearer " + sessionToken)
+                    .GET()
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(
+                    request, HttpResponse.BodyHandlers.ofString()
+            );
+
+            if (response.statusCode() != 200) {
+                String message = "Unable to retrieve chat activity (HTTP "
+                        + response.statusCode() + ").";
+                try {
+                    JsonNode error = objectMapper.readTree(response.body());
+                    message = error.isTextual() ? error.asText()
+                            : error.path("message").asText(message);
+                } catch (Exception ignored) {
+                    if (response.body() != null && !response.body().isBlank()) {
+                        message = response.body();
+                    }
+                }
+                return ChatActivityResult.failure(message);
+            }
+
+            JsonNode root = response.body().isBlank()
+                    ? objectMapper.createArrayNode()
+                    : objectMapper.readTree(response.body());
+
+            if (!root.isArray()) {
+                return ChatActivityResult.failure(
+                        "The chat-activity response had an unexpected format.");
+            }
+
+            List<ChatActivityRecord> records = new ArrayList<>();
+            for (JsonNode node : root) {
+                records.add(new ChatActivityRecord(
+                        node.path("twitchStreamId").asText(""),
+                        node.path("minuteBucket").asText(""),
+                        node.path("messageCount").asInt()
+                ));
+            }
+
+            return new ChatActivityResult(true, records, "Chat activity retrieved.");
+        } catch (Exception e) {
+            return ChatActivityResult.failure(
+                    "Could not retrieve chat activity. Make sure the backend is running.");
+        }
+    }
+
+    // ------------------------- FOLLOWER SNAPSHOTS -------------------------
+
+    public FollowerSnapshotResult getFollowerSnapshots(String sessionToken) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            return FollowerSnapshotResult.failure(
+                    "Your StreamForge session is missing."
+            );
+        }
+
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/api/twitch/follower-snapshots?limit=5000"))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("Authorization", "Bearer " + sessionToken)
+                    .GET()
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(
+                    request,
+                    HttpResponse.BodyHandlers.ofString()
+            );
+
+            if (response.statusCode() != 200) {
+                String message = "Unable to retrieve follower snapshots (HTTP "
+                        + response.statusCode() + ").";
+
+                try {
+                    JsonNode error = objectMapper.readTree(response.body());
+                    message = error.path("message").asText(message);
+                } catch (Exception ignored) {
+                    // Keep the HTTP status message.
+                }
+
+                return FollowerSnapshotResult.failure(message);
+            }
+
+            JsonNode root = response.body().isBlank()
+                    ? objectMapper.createArrayNode()
+                    : objectMapper.readTree(response.body());
+
+            if (!root.isArray()) {
+                return FollowerSnapshotResult.failure(
+                        "The follower-snapshot response had an unexpected format."
+                );
+            }
+
+            List<FollowerSnapshotRecord> snapshots = new ArrayList<>();
+
+            for (JsonNode node : root) {
+                snapshots.add(new FollowerSnapshotRecord(
+                        node.path("twitchUserId").asText(""),
+                        node.path("followerCount").asInt(),
+                        node.path("capturedAt").asText("")
+                ));
+            }
+
+            return new FollowerSnapshotResult(
+                    true,
+                    snapshots,
+                    "Follower snapshots retrieved."
+            );
+
+        } catch (Exception e) {
+            return FollowerSnapshotResult.failure(
+                    "Could not retrieve follower snapshots. "
+                            + "Make sure the backend is running."
+            );
+        }
+    }
+
     public VideoSyncResult syncPastBroadcasts(String sessionToken) {
         if (sessionToken == null || sessionToken.isBlank()) {
             return VideoSyncResult.failure("Your StreamForge session is missing.");
@@ -475,6 +663,63 @@ public class BackendAuthClient {
                     json.path("matchedTrackedStreams").asInt(), json.path("message").asText("Sync complete."));
         } catch (Exception e) {
             return VideoSyncResult.failure("Could not sync past broadcasts. Make sure the backend and Twitch connection are available.");
+        }
+    }
+
+    // ------------------------- TWITCH CLIPS -------------------------
+
+    public TwitchClipsResult getTwitchClips(String sessionToken) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            return TwitchClipsResult.failure("Your StreamForge session is missing.");
+        }
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/api/twitch/clips"))
+                    .timeout(Duration.ofSeconds(60))
+                    .header("Authorization", "Bearer " + sessionToken)
+                    .GET()
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(
+                    request, HttpResponse.BodyHandlers.ofString()
+            );
+            if (response.statusCode() != 200) {
+                String message = "Unable to retrieve Twitch clips (HTTP "
+                        + response.statusCode() + ").";
+                try {
+                    JsonNode error = objectMapper.readTree(response.body());
+                    message = error.isTextual() ? error.asText()
+                            : error.path("message").asText(message);
+                } catch (Exception ignored) {
+                    if (response.body() != null && !response.body().isBlank()) {
+                        message = response.body();
+                    }
+                }
+                return TwitchClipsResult.failure(message);
+            }
+
+            JsonNode root = objectMapper.readTree(response.body());
+            if (!root.isArray()) {
+                return TwitchClipsResult.failure("The Twitch clips response had an unexpected format.");
+            }
+
+            List<TwitchClipRecord> clips = new ArrayList<>();
+            for (JsonNode node : root) {
+                clips.add(new TwitchClipRecord(
+                        node.path("id").asText(""),
+                        node.path("title").asText("Untitled clip"),
+                        node.path("url").asText(""),
+                        node.path("thumbnailUrl").asText(""),
+                        node.path("creatorName").asText(""),
+                        node.path("createdAt").asText(""),
+                        node.path("viewCount").asInt(),
+                        node.path("duration").asDouble()
+                ));
+            }
+            return new TwitchClipsResult(true, clips, "Retrieved " + clips.size() + " Twitch clip(s).");
+        } catch (Exception e) {
+            return TwitchClipsResult.failure(
+                    "Could not retrieve Twitch clips. Make sure the backend is running.");
         }
     }
 
@@ -587,6 +832,82 @@ public class BackendAuthClient {
             Integer videoViews,
             String streamSource
     ) {}
+
+
+    public record ViewerSnapshotRecord(
+            String twitchStreamId,
+            int viewerCount,
+            String capturedAt,
+            String streamTitle,
+            String gameName
+    ) {}
+
+    public record ViewerSnapshotResult(
+            boolean successful,
+            List<ViewerSnapshotRecord> snapshots,
+            String message
+    ) {
+        public static ViewerSnapshotResult failure(String message) {
+            return new ViewerSnapshotResult(false, List.of(), message);
+        }
+    }
+
+    public record ChatActivityRecord(
+            String twitchStreamId,
+            String minuteBucket,
+            int messageCount
+    ) {}
+
+    public record ChatActivityResult(
+            boolean successful,
+            List<ChatActivityRecord> records,
+            String message
+    ) {
+        public static ChatActivityResult failure(String message) {
+            return new ChatActivityResult(false, List.of(), message);
+        }
+    }
+
+    public record FollowerSnapshotRecord(
+            String twitchUserId,
+            int followerCount,
+            String capturedAt
+    ) {}
+
+    public record FollowerSnapshotResult(
+            boolean successful,
+            List<FollowerSnapshotRecord> snapshots,
+            String message
+    ) {
+        public static FollowerSnapshotResult failure(String message) {
+            return new FollowerSnapshotResult(
+                    false,
+                    List.of(),
+                    message
+            );
+        }
+    }
+
+    public record TwitchClipRecord(
+            String id,
+            String title,
+            String url,
+            String thumbnailUrl,
+            String creatorName,
+            String createdAt,
+            int viewCount,
+            double duration
+    ) {}
+
+    public record TwitchClipsResult(
+            boolean successful,
+            List<TwitchClipRecord> clips,
+            String message
+    ) {
+        public static TwitchClipsResult failure(String message) {
+            return new TwitchClipsResult(false, List.of(), message);
+        }
+    }
 
     public record VideoSyncResult(boolean successful, int imported, int matchedTrackedStreams, String message) {
         public static VideoSyncResult failure(String message) {
